@@ -1,0 +1,2770 @@
+-- Nacho Hub V1.9 NPC Zone Cycle (weight recommendations only). Native Roblox GUI; no external UI library.
+-- Adds BT and BT+FS coordination; no chain equip or simultaneous-equipment bug.
+-- Game-specific callbacks use the protocol in the supplied v2 script.
+local hubStarted = time()
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TextService = game:GetService("TextService")
+local Http = game:GetService("HttpService")
+local Rep = game:GetService("ReplicatedStorage")
+local Lighting = game:GetService("Lighting")
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local GUI_NAME = "CustomScriptV3"
+local existing = playerGui:FindFirstChild(GUI_NAME)
+if existing then existing:Destroy() end
+local progressGui = playerGui:FindFirstChild("NachoHubProgress")
+if progressGui then progressGui:Destroy() end
+local function rgb(r,g,b) return Color3.fromRGB(r,g,b) end
+local C = {bg=rgb(17,17,19), side=rgb(22,22,25), card=rgb(28,28,32), border=rgb(49,49,55), text=rgb(239,239,242), dim=rgb(153,153,163), accent=rgb(230,83,97), green=rgb(100,207,153)}
+local PAGE_MIN_WIDTH = 580
+local function create(class,parent,props)
+    local o=Instance.new(class)
+    for k,v in pairs(props or {}) do o[k]=v end
+    o.Parent=parent
+    return o
+end
+local function corner(o,r) create("UICorner",o,{CornerRadius=UDim.new(0,r or 7)}) end
+local function stroke(o,color) return create("UIStroke",o,{Color=color or C.border,Thickness=1,ApplyStrokeMode=Enum.ApplyStrokeMode.Border}) end
+local function text(parent,str,size,props)
+    local p={BackgroundTransparency=1,Text=str,Font=Enum.Font.Gotham,TextSize=size or 13,TextColor3=C.text,TextXAlignment=Enum.TextXAlignment.Left,Size=UDim2.new(1,0,0,24)}
+    for k,v in pairs(props or {}) do p[k]=v end
+    return create("TextLabel",parent,p)
+end
+local function button(parent,str,fn,props)
+    local p={BackgroundColor3=C.card,BorderSizePixel=0,Text=str,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=C.text,AutoButtonColor=true,Size=UDim2.new(1,0,0,34)}
+    for k,v in pairs(props or {}) do p[k]=v end
+    local b=create("TextButton",parent,p); corner(b,6); if fn then b.Activated:Connect(fn) end; return b
+end
+local function field(parent,placeholder,value,props)
+    local p={BackgroundColor3=C.card,BorderSizePixel=0,Text=value or "",PlaceholderText=placeholder,PlaceholderColor3=C.dim,TextColor3=C.text,TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,Size=UDim2.new(1,0,0,34)}
+    for k,v in pairs(props or {}) do p[k]=v end
+    local b=create("TextBox",parent,p); corner(b,6); stroke(b); create("UIPadding",b,{PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)}); return b
+end
+local function layout(o,gap)
+    return create("UIListLayout",o,{Padding=UDim.new(0,gap or 7),SortOrder=Enum.SortOrder.LayoutOrder})
+end
+local function pad(o,n) create("UIPadding",o,{PaddingTop=UDim.new(0,n),PaddingBottom=UDim.new(0,n),PaddingLeft=UDim.new(0,n),PaddingRight=UDim.new(0,n)}) end
+local gui=create("ScreenGui",playerGui,{Name=GUI_NAME,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=80,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+local camera=workspace.CurrentCamera
+local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
+local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
+local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
+local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
+text(header,"Nacho Hub V1.9",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+-- Minimized Nacho Hub icon: embedded pixels from the supplied image.
+local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
+local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
+local iconPalette={{254,249,246},{252,238,232},{255,235,229},{254,235,229},{254,235,228},{250,235,230},{253,234,227},{248,228,221},{220,220,221},{220,210,208},{206,207,207},{233,199,192},{203,203,204},{202,201,202},{180,210,211},{198,199,199},{199,198,198},{198,198,199},{198,198,198},{198,198,197},{195,198,199},{198,197,197},{197,197,198},{197,197,197},{197,197,196},{196,197,197},{196,196,196},{194,194,195},{188,191,192},{234,185,178},{185,185,186},{179,181,183},{175,176,178},{211,157,154},{172,171,174},{201,140,139},{167,168,170},{141,161,165},{146,138,138},{105,132,138},{134,114,113},{120,96,94},{74,82,87},{54,44,45},{23,28,31},{3,3,3},{25,0,0},{0,0,0}}
+local iconHex=([=[
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2d2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2f2c2a200f1a0c1e291b242d2f2f2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2c2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2f2c291f0a0d17100d2923210d2b2f2d2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2b2b2f2d2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2f2d2a1e090d1a171a0a282821230d292f2d2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f282b2f2d2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2d2a240a0d1b17121a0a242821232315262f2f2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f1f292f2d2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2d2d2f2f2b250a0a1b171212120f1428232323231d242d2f2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f1e1f2d2f2d2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2c2608081b1b0d1717121a0a262321232323211c2c2f2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2401272d2f2f2f2d2f2f2f2f2f2f2d2d2c2c2b2b2b2b2c2b281c0000000a08000512170d1f282123232323210c2b2f2d
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2a0508242b2d2f2f2f2d2c2b2a282624201e1b17120d1e0f080a0000000f050000081b0c26232123232323210a2a2f2d
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2808080a24282a2a2a27220a0a0a0a0c0d0f0f120f170500080d0501050800010f0d20262123232323232109292f2d
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2a241e0f0a0d1c1a0f1a1a1b1a1a17171712120f1b05000808000000000a08080d2623212323232323210a262f2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2d2f2f2b28282828261e0f1212121212121212121212170c0a0a00000000000500001e2621232323232323210a242d2f
+2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2c292524241f1c0d0f12121212121212121212121212171b120500000000080000202823212323232323210a202d2f
+2f2f2f2f2d2d2d2d2d2d2f2d2d2d2f2f2a1e0c190f0d0d10121212121212121212121212121212120f1712080500050d0a0a0c2226212323232323210c1e2c2f
+2f2d2d2f2f2f2f2f2f2f2f2f2f2f2d280a0d181212171712121212121212121212121212121212121212171a1e1b0f1a1a1b0c20282123232323231e0d1b2c2f
+2f2f2f2d2b2a2a2a2a2928292a2a25091b1712121212121212121212121212121a121212120f1b1a1212120f1b251c0d1212170d242821212323231e0d102b2f
+2c2b28240f0a0a0a0a0a0a0a0a0a0a1a1212121217121212121212121212120f0a0f1717120f1b1c0f1212170c2026170f1212170a2428212323231e0f0d2c2f
+1f0a0a0a121a1b1b1b1b1b1b1a1b1b1a171212171b1212171212121b1712170d080c1b1e0f12121e12121212170d25250c1712121b0a24282123231b0f0c2c2f
+0d1b1b1a121212121212121212120a0a0d170f1b1b0f170c08080d1c1a1212120f170f201b0f0d1e1c0f1212170f1c26220c1712121b0a2628212118120c2b2f
+0d0a1517121212121212121212090808080f0f1b1c0f17090808091e1b0f121212170d1f1f0d0f1c200d171212170d24261b0f1212121a0c2623210f150c2b2f
+26240d0d1a121212121212170a080808080a121c1c0f1a0908080a1e1c0f121212120f1c240d17122412121212160f1c26250a1a1212170d1c261b14150c2c2f
+2326261e0a1a12121212121208080808080a0f1e1c0f170f190a0d1e1e0f12121212160f241b120d221e0d121212170d24281e0d121212170d1e1b10100c2c2f
+21212326220c15121212120f08080808080c0f1f1e0f0f1b241c0d1e1f0d17121212170c241f0d0d1f220c171212160f1c26260a1a12121212101a160f0d2c2f
+2323212126240d17121212120808080808120d201e0f0f1c241e0d1c220d17121212170c20240c121c240d170f0f12120f24281e0d12121b171212170c0f2c2f
+2323232123260a17121212170d0808080c1a0c221e0d0f1e241f0d1b240f17121212120d1e260c1a0f251b0f1c1b0f170d1e27260a1b1b0a0d17121a0a192c2f
+232323232328260c1712120f1b1a0d1217170c241e0d0f1f2220160f241a0f12121212170d281c0f0c251f0c1f221a10121b26280f0a0926220d171a0a0f2c2f
+232323232123240c1712120f201b121212170c241f0d122022221c0c241e0d121212121a0a28250a0a24260a1e242011170d20262425292d2a081b170d1b2c2f
+232323232328141012120f1b220f121212170c24200c172022221e0a24220c170f12121a0a26290a1b1f290f1b22221f0d1a2a2b2b2c2c2b2c260a1a1a0a292f
+2323232123260a1a12170d1e200d171212190a25220c1a202222200c20250a171a1212170a242a1b1f1f29280a2024241c202d2c2b2b2b29282c200d1c0a202c
+2323232128200d1712170d221f0d1712121a0a25240a1b222222221b1b260d17201c10170d1f2a251e222828280f202420252c2b2b2a2828212c26080a1c262a
+232323232814101212120f241c0f121212190a25260a1b222222221f0c261c11221f0f170d1f29281f2028232829251f1e222c2a252a262a2a2d2a252628242a
+21232123260a1a12120f1b251a0f121212170a24260a1b22222222220c25240d222017120d1e2828241f28232123292928262c2b292b2b2c2d2c2724240c2624
+1a212128250a1a12120d1e250f12121212170a24280a1c24222222241c20260c22221c0f0d1e2823261c2921071d21232823282c2d2d2d2c2b271e1f2226240a
+0a1e2128200c1712170d20250d17121212170a242a0a1c2520222222201b261b20221e0f100d292a291b2921000307070b0b0b212b2b2b29240d1020241e0a1a
+080a21281c101212170c24240c170f1c1e100a242a1b192622222222241b26241f221f120c262b26291c291d0106060301010007282526090d17120c0a0d1712
+24051a280f121212170c24240c170f1f1f0f0c2429240a2624222222221f24261e2422171c24280b2920280b010100000609151e282829091c12121717161212
+2b080c270c171212170c25240c1519221f1b0c24292609262520222222221f282422241624242607292428020010282a2c2d2f2f2e2b2b1c0a1a0f1212121212
+2f250a280a1a1212170c25240c101b241f1f0f2523280826261f222222221f26261f241c242824072925261b2a2d2f2f2f2f2d2c2b2b2b2b220c1b1712121212
+2f2b20260a1a1212170c26250d0f1e241f241926232a2628281f222222222024291f241f2429220628252a2d2f2d2c2c2b2b2a1c1b1d2829260f201b0f121212
+2f2f2b260a1a1212170c25250d0f1f241f261b28282a291e2a2022222222221f2825202024291d01282a2f2d2c2b2a2a2a2a2b29080821261e1c221c0f121212
+2f2d2f280a1b1212170c25260f10202222291c280b1d29082a261f222222222026281e2426230900282e2b2c27142a2a2a2a2a2b24081d28201e221c0f121212
+2f2f2f280a1b1212170c25261b102220252a1c280b01292028291e2222202020202826260b0706002826242c250e27272727272727000828221e241e0d121212
+2f2d2f290a1b1212170c24261e1c221f2629242801000b261c292622242424232321210b010206030700242a272727272727272727000028241e251e0d121212
+2f2d2f2a0a1b1212170c242624242022292824232026282b282828262321211d0702010106060404030124272727272a2727272527050026241e261e0d121212
+2f2d2f2a0a1a1212170c222626261f2528292b2d2f2f2f2f2e2b280707070201010406060404040406011e272525272a2525252527050026241e261c0f121212
+2f2d2f2b0c171212170d1f26282814292b2f2f2f2d2c2b2b2b2b280701030406060404040404040406010927252525250e0e0e0e270000262420261b0f121212
+2f2f2f2c170f1212120f1c262a28282d2f2f2c2b2a2a2a2a2a2b1e000604040404040404040404040406012625250e0e0e0e0e25250001262424280f13121212
+2f2f2f2c1f0d171212120f262a2b2e2e2b2a2a2a27082a2a2a2a270603040404040404040404040404060109270e0e0e0e0e0e2707070b282026260c17121212
+2f2f2f2d240a1a12121b0a27292b2e29082a2b2a2720272727272710010604040404040404040404040406010b2725250e0e1c0b1d1d1d281f28250c17121212
+2f2f2d2f28091b120f1f0f252a2b23080c2a2a272727272a272727220106040404040404040404040404040601061e1f0a070b1d1d0b212624291f0d17121212
+2f2f2d2f2a091b120f1f1f1e2b23010a082727272727272a27252725010604040404040404040404040404040603000101071d1d1d0b232626281b0f16121212
+2f2f2d2f2b0a17120f1c221f281d070100252727272725270e0e27240006040404040404040404040404040404040606061d1d1d1d1d26252925171212121212
+2f2f2f2f2d1e0a1a0f1b221f282107000008272525250e0e0e0e27180006040404040404040404040404040404040403061d1d1d1d1d2629291f0f1712121212
+2f2f2f2d2f26081b0f1a201f26280701000024270e0e0e0e0e0e25030404040404040404040404040404040404040406010b1d1d0b2329232814131212121212
+2f2f2f2d2f2a081b0f172020252a0b0101000025250e0e0e0e250801060404040404040603060604040404040404040403071d0b2129211d260a1a1212121212
+2f2f2f2f2f2c0a0d1a0d1f241f2a2600060100002427200e0d020106040404040404060206010104040404040404040406030721231d0b1d260a1a1212121212
+2f2f2f2f2d2f24081b0f1b241e262a0701070b0b0b0b0b0701040604040404040406010723211d060304040404040404040406070102010b260a1a0f1e1b0f12
+2f2f2f2f2d2f2a081b170c24241f2a21071d1d1d1d1d1d1d0b03060404040404060107230b07090404040404040404040404020106060121260a1a0d201c0f12
+2f2f2f2f2f2f2c0c0a1a0f16261f28291d1d1d1d1d1d1d1d1d07030604040404040307070101010404040404040404040404040406030729260a1b0d221b0f12
+2f2f2f2f2f2d2f26081b170d1e261f2a210b1d1d1d1d1d1d1d0b01060404040404040201060406040404040404040404040404060301232b260a1a0f241b0f12
+2f2f2f2f2f2d2f2a0a1c0f1a0c222625280b1d1d1d1d1d1d1d0b010604040404040404040404040404040404040404040404060101232a2a240a171b24121212
+2f2f2f2f2f2f2f2d201b0f121a0a242626210b1d1d1d1d1d1d070106040404040404040404040404040404040404040406060007292b2a2a240c121e240d1712
+2f2f2f2f2f2f2d2f281b1717121a0a202628231d1d1d1d1d0b030404040404040404040404040404040404040404040601001d292a2a2a2a1e1a1e20240c1712
+2f2f2f2f2f2f2d2f2b1f171212121a0c19282823211d1d0b0603040404040404040404040404040404040404040402000b282a2a2a2a2a2a101f1e25200d1712
+2f2f2f2f2f2f2f2f2c260f121212121a0a24260b0b0b07010304040404040404040404040404040404040404040307232a2b2a2a2a2b2a290a221f261b0f1212
+]=]):gsub("%s", "")
+local function pixelIndex(x,y)
+    local i=(y*64+x)*2+1
+    return tonumber(iconHex:sub(i,i+1),16)+1
+end
+local editableIcon
+local function makeIcon()
+    local ok=pcall(function()
+        editableIcon=game:GetService("AssetService"):CreateEditableImage({Size=Vector2.new(64,64)})
+        assert(editableIcon, "EditableImage unavailable")
+        local pixels=buffer.create(64*64*4)
+        for y=0,63 do for x=0,63 do
+            local c=iconPalette[pixelIndex(x,y)]
+            local offset=(y*64+x)*4
+            buffer.writeu8(pixels,offset,c[1]); buffer.writeu8(pixels,offset+1,c[2]); buffer.writeu8(pixels,offset+2,c[3]); buffer.writeu8(pixels,offset+3,255)
+        end end
+        editableIcon:WritePixelsBuffer(Vector2.zero,Vector2.new(64,64),pixels)
+        miniArt.ImageContent=Content.fromObject(editableIcon)
+    end)
+    if ok then return end
+    if editableIcon then pcall(function() editableIcon:Destroy() end); editableIcon=nil end
+    -- Native GUI fallback; merge adjacent same-color pixels into rectangles.
+    local n=32
+    local cells={}
+    for y=0,n-1 do for x=0,n-1 do cells[y*n+x+1]=pixelIndex(x*2+1,y*2+1) end end
+    local used={}
+    for y=0,n-1 do for x=0,n-1 do
+        local i=y*n+x+1
+        if not used[i] then
+            local id=cells[i]; local ww,hh=1,1
+            while x+ww<n and not used[i+ww] and cells[i+ww]==id do ww=ww+1 end
+            while y+hh<n do
+                local same=true
+                for dx=0,ww-1 do local j=(y+hh)*n+x+dx+1; if used[j] or cells[j]~=id then same=false; break end end
+                if not same then break end; hh=hh+1
+            end
+            for dy=0,hh-1 do for dx=0,ww-1 do used[(y+dy)*n+x+dx+1]=true end end
+            local c=iconPalette[id]
+            create("Frame",miniArt,{BorderSizePixel=0,BackgroundColor3=rgb(c[1],c[2],c[3]),Position=UDim2.fromScale(x/n,y/n),Size=UDim2.fromScale(ww/n,hh/n),Active=false})
+        end
+    end end
+end
+local iconMade=false
+local function ensureIcon() if not iconMade then iconMade=true; makeIcon() end end
+mini.Destroying:Connect(function() if editableIcon then pcall(function() editableIcon:Destroy() end); editableIcon=nil end end)
+local body=create("Frame",main,{BackgroundTransparency=1,Position=UDim2.fromOffset(0,82),Size=UDim2.new(1,0,1,-82),ClipsDescendants=true})
+create("Frame",main,{BackgroundColor3=C.border,BorderSizePixel=0,Position=UDim2.fromOffset(0,81),Size=UDim2.new(1,0,0,1)})
+local sidebar=create("Frame",body,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(0,174,1,0)})
+local nav=create("ScrollingFrame",sidebar,{BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(10,12),Size=UDim2.new(1,-20,1,-88),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.Y,ScrollBarThickness=3}); layout(nav,6)
+local profile=create("Frame",sidebar,{BackgroundTransparency=1,Position=UDim2.new(0,8,1,-68),Size=UDim2.new(1,-16,0,60)})
+create("Frame",profile,{BackgroundColor3=C.border,BorderSizePixel=0,Size=UDim2.new(1,0,0,1)})
+local avatar=create("ImageButton",profile,{BackgroundColor3=C.card,BorderSizePixel=0,Position=UDim2.fromOffset(4,12),Size=UDim2.fromOffset(38,38)}); corner(avatar,19)
+text(profile,player.DisplayName,12,{Position=UDim2.fromOffset(50,12),Size=UDim2.new(1,-52,0,18),Font=Enum.Font.GothamBold,TextTruncate=Enum.TextTruncate.AtEnd})
+text(profile,"@"..player.Name,10,{Position=UDim2.fromOffset(50,30),Size=UDim2.new(1,-52,0,18),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+task.spawn(function() local ok,url=pcall(function() return Players:GetUserThumbnailAsync(player.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100) end); if ok and avatar.Parent then avatar.Image=url end end)
+local content=create("Frame",body,{BackgroundTransparency=1,Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),ClipsDescendants=true})
+-- Fixed footer: independent runtime states and event history.
+local footer=create("Frame",content,{Name="HubFooter",BackgroundColor3=C.bg,BorderSizePixel=0,Position=UDim2.new(0,0,1,-56),Size=UDim2.new(1,0,0,56)})
+create("Frame",footer,{BackgroundColor3=C.border,BorderSizePixel=0,Size=UDim2.new(1,0,0,1)})
+local stateLabels={}
+local featureStates={}
+local appearanceName="Dark / Neutral"
+do
+    local flags={{"Anti-AFK","AFK"},{"Return on death (5s)","Return"},{"ESP","ESP"}}
+    for i,flag in ipairs(flags) do
+        local label=text(footer,flag[2]..": OFF",10,{Position=UDim2.new((i-1)/3,4,0,3),Size=UDim2.new(1/3,-8,0,20),TextXAlignment=Enum.TextXAlignment.Center,TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd,BackgroundTransparency=0,BackgroundColor3=C.side})
+        corner(label,4); stateLabels[flag[1]]={label=label,name=flag[2]}
+    end
+end
+local function showState(key,state)
+    featureStates[key]=state
+    local item=stateLabels[key]; if not item then return end
+    item.label.Text=item.name..": "..state
+    item.label.TextColor3=state=="ON" and C.green or state=="ERR" and C.accent or C.dim
+end
+local status=text(footer,"Ready",10,{Position=UDim2.fromOffset(8,28),Size=UDim2.new(1,-169,0,22),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+local uptimeLabel=text(footer,"Up 00:00:00",10,{Name="HubUptime",Position=UDim2.new(1,-99,0,28),Size=UDim2.fromOffset(75,22),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right,Font=Enum.Font.Code})
+local consoleButton=button(footer,"Console",nil,{Position=UDim2.new(1,-159,0,28),Size=UDim2.fromOffset(56,22),TextSize=10})
+local consoleLines,consoleOutput={},nil
+local lastConsoleMessage
+local function say(message)
+    if not status.Parent then return end
+    local message=tostring(message); status.Text=message
+    if message==lastConsoleMessage then return end
+    lastConsoleMessage=message
+    local n=math.max(0,math.floor(time()-hubStarted))
+    local stamp=string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
+    table.insert(consoleLines,"["..stamp.."] "..message)
+    if #consoleLines>150 then table.remove(consoleLines,1) end
+    if consoleOutput and consoleOutput.Parent then consoleOutput.Text=table.concat(consoleLines,"\n") end
+end
+local alive=true
+local connections={}
+local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
+local function rootOf(p)
+    local ch=p and p.Character; local hum=ch and ch:FindFirstChildOfClass("Humanoid"); local root=ch and ch:FindFirstChild("HumanoidRootPart")
+    if hum and hum.Health>0 and root then return root,hum end
+end
+local function remote(payload)
+    local r=Rep:FindFirstChild("RemoteEvent")
+    if not r or not r:IsA("RemoteEvent") then error("Game RemoteEvent unavailable") end
+    r:FireServer(payload)
+end
+local pages,navButtons={},{}
+local browser
+local activePage
+local function switch(name)
+    if browser then return browser.open(name) end
+    activePage=name
+    for n,p in pairs(pages) do p.Visible=n==name end
+    for n,b in pairs(navButtons) do b.BackgroundColor3=n==name and C.card or C.side; b.TextColor3=n==name and C.accent or C.dim end
+end
+local function page(name,desc)
+    local p=create("ScrollingFrame",content,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,1,-58),ScrollBarThickness=8,ScrollBarImageColor3=C.border,CanvasSize=UDim2.fromOffset(PAGE_MIN_WIDTH + 30,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollingDirection=Enum.ScrollingDirection.XY,Visible=false})
+    p.HorizontalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+    p.VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar
+    pad(p,15); layout(p,10)
+    text(p,name,23,{Font=Enum.Font.GothamBold,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,31),LayoutOrder=-2})
+    text(p,desc,12,{TextColor3=C.dim,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,31),TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,LayoutOrder=-1})
+    pages[name]=p; navButtons[name]=button(nav,name,function() switch(name) end,{BackgroundColor3=C.side,TextXAlignment=Enum.TextXAlignment.Left,LayoutOrder=#nav:GetChildren()}); create("UIPadding",navButtons[name],{PaddingLeft=UDim.new(0,10)})
+    return p
+end
+local function section(parent,title)
+    local f=create("Frame",parent,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,0),AutomaticSize=Enum.AutomaticSize.Y}); corner(f); stroke(f); pad(f,10); layout(f,7)
+    local heading=text(f,title,15,{Font=Enum.Font.GothamBold,LayoutOrder=-1000,Size=UDim2.new(1,0,0,26)})
+    local collapsed=false
+    local chevron
+    chevron=button(heading,"v",function()
+        collapsed=not collapsed
+        chevron.Text=collapsed and ">" or "v"
+        if collapsed then
+            f.AutomaticSize=Enum.AutomaticSize.None
+            f.Size=UDim2.fromOffset(f.Size.X.Offset,46)
+            f.ClipsDescendants=true
+        else
+            f.ClipsDescendants=false
+            f.Size=UDim2.fromOffset(f.Size.X.Offset,0)
+            f.AutomaticSize=Enum.AutomaticSize.Y
+        end
+    end,{Name="CollapseSection",Position=UDim2.new(1,-25,0,0),Size=UDim2.fromOffset(25,24),TextSize=16,BackgroundTransparency=1,TextColor3=C.dim})
+    return f
+end
+local function row(parent,n)
+    local f=create("Frame",parent,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,34)}); create("UIListLayout",f,{FillDirection=Enum.FillDirection.Horizontal,Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder}); return f,UDim2.new(1/n,-6*(n-1)/n,1,0)
+end
+local function toggle(parent,label,initial,fn)
+    local state=initial; local b
+    local function draw() b.Text=label..(state and "    [ON]" or "    [OFF]"); b.TextColor3=state and C.green or C.dim; showState(label,state and "ON" or "OFF") end
+    b=button(parent,"",function() state=not state; draw(); fn(state) end); draw()
+    return function(v) state=v; draw() end
+end
+-- Window controls and eight resize grips.
+local minimized,maximized=false,false
+local normalSize,normalPos
+local function viewport() local cam=workspace.CurrentCamera; return cam and cam.ViewportSize or vp end
+local function bounds(x,y,ww,hh)
+    local v=viewport(); ww=math.clamp(ww,math.min(440,v.X),v.X); hh=math.clamp(hh,math.min(320,v.Y),v.Y)
+    return math.clamp(x,0,math.max(0,v.X-ww)),math.clamp(y,0,math.max(0,v.Y-hh)),ww,hh
+end
+local function apply(x,y,ww,hh) x,y,ww,hh=bounds(x,y,ww,hh); main.Position=UDim2.fromOffset(x,y); main.Size=UDim2.fromOffset(ww,hh) end
+-- Keep the minimized launcher independent of the full window position.
+local miniPosition,miniDrag
+local function placeMini(x,y)
+    local v=viewport()
+    miniPosition=Vector2.new(math.clamp(x,0,math.max(0,v.X-56)),math.clamp(y,0,math.max(0,v.Y-56)))
+    mini.Position=UDim2.fromOffset(miniPosition.X,miniPosition.Y)
+end
+local minButton=button(header,"−",function()
+    if main:GetAttribute("KeybindVisibility") then gui.Enabled=false; return end
+    minimized=true
+    local pos=miniPosition or Vector2.new(main.Position.X.Offset,main.Position.Y.Offset)
+    placeMini(pos.X,pos.Y)
+    main.Visible=false; mini.Visible=true; ensureIcon()
+end,{Position=UDim2.new(1,-100,0,7),Size=UDim2.fromOffset(27,27),TextSize=19})
+local function pointer(input) return Vector2.new(input.Position.X,input.Position.Y) end
+local function moveMini(input)
+    local d=miniDrag
+    if not d then return end
+    local delta=pointer(input)-d.start
+    if delta.Magnitude>=5 then d.moved=true end
+    if d.moved then placeMini(d.origin.X+delta.X,d.origin.Y+delta.Y) end
+end
+connect(mini.InputBegan,function(input)
+    local t=input.UserInputType
+    if not minimized or miniDrag or (t~=Enum.UserInputType.MouseButton1 and t~=Enum.UserInputType.Touch) then return end
+    miniDrag={input=input,touch=t==Enum.UserInputType.Touch,start=pointer(input),origin=miniPosition,moved=false}
+end)
+connect(UIS.InputChanged,function(input)
+    local d=miniDrag
+    if not d then return end
+    if (d.touch and input==d.input) or (not d.touch and input.UserInputType==Enum.UserInputType.MouseMovement) then moveMini(input) end
+end)
+connect(UIS.InputEnded,function(input)
+    local d=miniDrag
+    if not d then return end
+    if not ((d.touch and input==d.input) or (not d.touch and input.UserInputType==Enum.UserInputType.MouseButton1)) then return end
+    moveMini(input)
+    miniDrag=nil
+    if d.moved or not minimized then return end
+    local pos=pointer(input); local a=mini.AbsolutePosition; local size=mini.AbsoluteSize
+    if pos.X<a.X or pos.Y<a.Y or pos.X>a.X+size.X or pos.Y>a.Y+size.Y then return end
+    -- Anchor the restored window to the launcher, opening inward at screen edges.
+    local v=viewport()
+    local ww=math.min(main.Size.X.Offset,v.X)
+    local hh=math.min(main.Size.Y.Offset,v.Y)
+    if maximized then
+        apply(0,0,v.X,v.Y)
+    else
+        local function inward(start,iconSize,windowSize,screenSize)
+            local forward=start
+            local backward=start+iconSize-windowSize
+            local preferBackward=start+iconSize/2>screenSize/2
+            local first=preferBackward and backward or forward
+            local second=preferBackward and forward or backward
+            local limit=math.max(0,screenSize-windowSize)
+            if first>=0 and first<=limit then return first end
+            if second>=0 and second<=limit then return second end
+            return math.clamp(first,0,limit)
+        end
+        local pos=mini.AbsolutePosition
+        local sz=mini.AbsoluteSize
+        apply(inward(pos.X,sz.X,ww,v.X),inward(pos.Y,sz.Y,hh,v.Y),ww,hh)
+    end
+    minimized=false; main.Visible=true; mini.Visible=false
+end)
+connect(UIS.WindowFocusReleased,function() miniDrag=nil end)
+button(header,"□",function()
+    if maximized then maximized=false; apply(normalPos.X.Offset,normalPos.Y.Offset,normalSize.X.Offset,normalSize.Y.Offset)
+    else normalPos,normalSize=main.Position,main.Size; maximized=true; local v=viewport(); apply(0,0,v.X,v.Y) end
+end,{Position=UDim2.new(1,-68,0,7),Size=UDim2.fromOffset(27,27),TextSize=17})
+button(header,"×",function()
+    if main:GetAttribute("KeybindVisibility") then gui.Enabled=false else gui:Destroy() end
+end,{Position=UDim2.new(1,-36,0,7),Size=UDim2.fromOffset(27,27),TextSize=19})
+local drag
+local function begin(input,edge)
+    if input.UserInputType~=Enum.UserInputType.MouseButton1 or maximized then return end
+    drag={edge=edge,start=Vector2.new(input.Position.X,input.Position.Y),x=main.Position.X.Offset,y=main.Position.Y.Offset,w=main.AbsoluteSize.X,h=main.AbsoluteSize.Y}
+end
+connect(header.InputBegan,function(i)
+    if i.Position.X < header.AbsolutePosition.X+header.AbsoluteSize.X-106 then begin(i,"move") end
+end)
+local function grip(edge,pos,size)
+    local g=create("Frame",main,{Name="Resize"..edge,BackgroundTransparency=1,BorderSizePixel=0,Active=true,Position=pos,Size=size,ZIndex=20})
+    connect(g.InputBegan,function(i) begin(i,edge) end)
+    connect(g.MouseEnter,function() g.BackgroundColor3=C.accent; g.BackgroundTransparency=.8 end)
+    connect(g.MouseLeave,function() g.BackgroundTransparency=1 end)
+end
+-- Resize only from the dedicated bottom-right corner, outside page scrollbars.
+grip("RB",UDim2.new(1,-18,1,-18),UDim2.fromOffset(18,18))
+do
+    local g=main:FindFirstChild("ResizeRB")
+    g.BackgroundColor3=C.border; g.BackgroundTransparency=.25
+    text(g,"◢",12,{Size=UDim2.fromScale(1,1),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Center,ZIndex=21})
+end
+connect(UIS.InputChanged,function(i)
+    if not drag or i.UserInputType~=Enum.UserInputType.MouseMovement then return end
+    local d=drag; local dx,dy=i.Position.X-d.start.X,i.Position.Y-d.start.Y; local x,y,ww,hh=d.x,d.y,d.w,d.h; local v=viewport()
+    if d.edge=="move" then x=x+dx; y=y+dy
+    else
+        local minW,minH=math.min(440,v.X),math.min(320,v.Y)
+        if d.edge:find("L") then x=math.clamp(d.x+dx,0,math.max(0,d.x+d.w-minW)); ww=d.x+d.w-x end
+        if d.edge:find("R") then ww=math.clamp(d.w+dx,minW,math.max(minW,v.X-d.x)) end
+        if d.edge:find("T") then y=math.clamp(d.y+dy,0,math.max(0,d.y+d.h-minH)); hh=d.y+d.h-y end
+        if d.edge:find("B") then hh=math.clamp(d.h+dy,minH,math.max(minH,v.Y-d.y)) end
+    end
+    apply(x,y,ww,hh)
+end)
+connect(UIS.InputEnded,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag=nil end end)
+local statAPI = (function()
+local stats = {
+    {name = "Fist Strength", short = "FS", key = "FSTxt", numeric = true},
+    {name = "Body Toughness", short = "BT", key = "BTTxt", numeric = true},
+    {name = "Psychic Power", short = "PP", key = "PPTxt", numeric = true},
+    {name = "Movement Speed", short = "MS", key = "MSTxt", numeric = true},
+    {name = "Jump Force", short = "JF", key = "JFTxt", numeric = true},
+    {name = "Shards", key = "ShardAmount_Txt", numeric = true, source = "ItemShop_Frame"},
+    {name = "FS Multiplier", key = "FSMultiplierTxt", numeric = true},
+    {name = "BT Multiplier", key = "BTMultiplierTxt", numeric = true},
+    {name = "PP Multiplier", key = "PPMultiplierTxt", numeric = true},
+    {name = "MS Multiplier", key = "MSMultiplierTxt", numeric = true},
+    {name = "JF Multiplier", key = "JFMultiplierTxt", numeric = true},
+    {name = "Reputation", key = "RepTxt", numeric = true},
+    {name = "Innocent", key = "KillsInnocent", killLabel = "innocent", numeric = true},
+    {name = "Villain", key = "KillsVillain", killLabel = "villain", numeric = true},
+    {name = "Heroes", key = "KillsHeroes", killLabel = "heroes", numeric = true},
+    {name = "Rank", key = "RankTxt"},
+    {name = "Status", key = "StatusTxt"},
+    {name = "Name", key = "NameTxt"},
+}
+local noValue = "—"
+local suffixes = {"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
+local powers = {[""] = 0}
+for index, suffix in ipairs(suffixes) do
+    powers[suffix:lower()] = index * 3
+end
+local function trim(value)
+    return value:match("^%s*(.-)%s*$")
+end
+local function finiteNumber(value)
+    if value and value == value and math.abs(value) < math.huge then
+        return value
+    end
+end
+local function parseStat(display)
+    if not display then
+        return nil
+    end
+    local value = trim(display)
+    value = value:match("^%a[%w _-]*:%s*(.*)$") or value
+    value = value:gsub("−", "-"):gsub("^×%s*", ""):gsub("^[xX]%s*", "")
+    if value:match("^[+-]?[%d.]+[eE][+-]?%d+$") then
+        return finiteNumber(tonumber(value))
+    end
+    local sign, integral, decimal, suffix = value:match("^([+-]?)([%d,]*)(%.?%d*)%s*([%a]*)$")
+    local power = suffix and powers[suffix:lower()]
+    if not power or (integral == "" and (decimal == "" or decimal == ".")) then
+        return nil
+    end
+    if integral:find(",", 1, true) then
+        local first, groups = integral:match("^(%d%d?%d?)(,.*)$")
+        if not first or groups:gsub(",%d%d%d", "") ~= "" then
+            return nil
+        end
+        integral = integral:gsub(",", "")
+    end
+    -- Parse the scaled decimal in one conversion so 1.001T meets its exact cutoff.
+    return finiteNumber(tonumber(sign .. integral .. decimal .. "e" .. power))
+end
+-- KilledTxt is the known source. Never assign a total or unlabeled number to a category.
+local function readKill(display, category)
+    local lower=display:lower()
+    local aliases=({innocent={"innocents","innocent"},villain={"villains","villain"},heroes={"heroes","hero"}})[category] or {}
+    for _,alias in ipairs(aliases) do
+        local token=lower:match("%f[%a]"..alias.."%f[%A]%s*:%s*([+-]?[%d,.]+%s*%a*)")
+        if token then
+            local n=parseStat(trim(token))
+            if n~=nil then return {display=trim(token),number=n} end
+            -- A following category name may have been consumed after an unsuffixed number.
+            local numberOnly=token:match("^([+-]?[%d,.]+)%s+%a+$")
+            if numberOnly then
+                n=parseStat(numberOnly)
+                if n~=nil then return {display=numberOnly,number=n} end
+            end
+        end
+    end
+end
+local function readSnapshot()
+    local screen = playerGui:FindFirstChild("ScreenGui")
+    local menu = screen and screen:FindFirstChild("MenuFrame")
+    local info = menu and menu:FindFirstChild("InfoFrame", true)
+    local values = {}
+    local available = 0
+    local shop = screen and screen:FindFirstChild("ItemShop_Frame")
+    for _, stat in ipairs(stats) do
+        local source = info
+        if stat.source == "ItemShop_Frame" then source = shop end
+        local label = source and source:FindFirstChild(stat.killLabel and "KilledTxt" or stat.key, true)
+        if label and (label:IsA("TextLabel") or label:IsA("TextButton") or label:IsA("TextBox")) then
+            local display = trim(label.RichText and label.Text:gsub("<[^>]+>", "") or label.Text)
+            if stat.killLabel then
+                local result=readKill(display,stat.killLabel)
+                if result then values[stat.key]=result; available=available+1 end
+            elseif display ~= "" then
+                local number = stat.numeric and parseStat(display) or nil
+                if stat.numeric then
+                    -- The stat name has its own column; keep the actual value and suffix intact.
+                    display=trim(display:match("^%a[%w _-]*:%s*(.*)$") or display)
+                end
+                if stat.source ~= "ItemShop_Frame" or number ~= nil then
+                    values[stat.key] = {display = display, number = number}
+                end
+                if not stat.numeric or number ~= nil then
+                    available = available + 1
+                end
+            end
+        end
+    end
+    return values, available, info ~= nil or shop ~= nil
+end
+
+local function formatAmount(amount)
+    if amount == 0 then return "0" end
+    local magnitude=math.abs(amount)
+    -- Keep precision through subtraction, choose suffix only afterwards.
+    if magnitude >= 1e36 or magnitude < 1e-6 then return string.format("%.12g",amount) end
+    for i=#suffixes,1,-1 do
+        local scale=10^(i*3)
+        if magnitude>=scale then
+            local value=string.format("%.9f",amount/scale):gsub("0+$", ""):gsub("%.$", "")
+            return value..suffixes[i]
+        end
+    end
+    return (string.format("%.9f",amount):gsub("0+$", ""):gsub("%.$", ""))
+end
+local function formatTime(seconds)
+    local elapsed=math.floor(math.max(0,seconds))
+    return string.format("%02d:%02d:%02d",math.floor(elapsed/3600),math.floor(elapsed/60)%60,elapsed%60)
+end
+local function readMonitor()
+    local values,_,found=readSnapshot()
+    local data=type(_G.ClientPlrData)=="table" and _G.ClientPlrData or nil
+    local rawCount=0
+    if data then
+        local rawKeys={FSTxt="FistStrength",BTTxt="BodyToughness",PPTxt="PsychicPower",MSTxt="MovementSpeed",JFTxt="JumpForce",RepTxt="Reputation",KillsInnocent="InnocentKilled",KillsVillain="VillainKilled",KillsHeroes="HeroKilled"}
+        local function addRaw(key,n,prefix)
+            if type(n)=="number" and finiteNumber(n)~=nil then
+                values[key]={number=n,display=(prefix or "")..formatAmount(n),source="client data"}; rawCount=rawCount+1
+            end
+        end
+        for key,fieldName in pairs(rawKeys) do addRaw(key,data[fieldName]) end
+        local inv=type(data.Inventory)=="table" and data.Inventory or {}
+        for _,k in ipairs({"FS","BT","PP","MS","JF"}) do addRaw(k.."MultiplierTxt",inv[k.."Multiplier"],"x") end
+        if type(data.Items)=="table" then addRaw("ShardAmount_Txt",data.Items.Shard) end
+    end
+    local count=0
+    for _,stat in ipairs(stats) do local v=values[stat.key]; if v and (not stat.numeric or v.number~=nil) then count=count+1 end end
+    return values,count,found or rawCount>0,rawCount
+end
+return {stats=stats,read=readSnapshot,readMonitor=readMonitor,parse=parseStat,format=formatAmount,time=formatTime,finite=finiteNumber,none=noValue}
+end)()
+
+-- Zone store. IDs remain stable when a zone is renamed; Return on death reads live coordinates.
+local categories={"General","Fist","Psychic","Body","Custom"}
+local zones={}
+local function add(id,cat,name,x,y,z,threshold,color)
+    zones[#zones+1]={id=id,cat=cat,name=name,x=x,y=y,z=z,threshold=threshold or 0,color=color or "#E65361"}
+end
+add("safe","General","SafeZone",471,249,889); add("leader","General","LeaderBoards",-766,249,750)
+add("f1","Fist","FS Rock x10",382,249,971,19); add("f2","Fist","FS Cristal x100",-2273,1943,1048,99999); add("f3","Fist","FS 1B",1176,4789,-2293,999999999); add("f4","Fist","FS 100B",1381,9274,1648,9999999999); add("f5","Fist","FS 10T",-363,15735,-3,999999999999)
+add("p1","Psychic","Psychic 1M",-2527,5486,-532,999999); add("p2","Psychic","Psychic 1B",-2560,5500,-439,999999999); add("p3","Psychic","Psychic 1T",-2582,5516,-504,999999999999); add("p4","Psychic","Psychic 1Qa",-2544,5412,-495,999999999999999)
+add("p5","Psychic","Psychic 100Qa",-2575.83667,5530.86182,-549.336121,1e17)
+add("p6","Psychic","Psychic 10Qi",-2590.50317,5531.42578,-455.117035,1e19)
+add("p7","Psychic","Psychic 1Sx",-2612.35425,5568.24219,-545.943542,1e21)
+add("p8","Psychic","Psychic 250Sx",-2648.24512,5580.02686,-435.617157,2.5e23)
+add("p9","Psychic","Psychic 60Sp",-2631.78784,5550.77441,-504.055176,6e25)
+add("p10","Psychic","Psychic 15Oc",-2742.36353,5634.81445,-538.53833,1.5e28)
+add("b1","Body","Body 100",365,249,-445,399); add("b2","Body","Body 10K",349,263,-490,39999); add("b3","Body","Body 100K",1640,258,2244,399999); add("b4","Body","Body 1M",-2307,976,1068,3999999); add("b5","Body","Body 10M",-2024,714,-1860,39999999); add("b6","Body","Body 1B",-254,286,980,3999999999); add("b7","Body","Body 100B",-271,279,991,399999999999); add("b8","Body","Body 10T",-279,279,1007,39999999999999)
+local function byId(id) for _,z in ipairs(zones) do if z.id==id then return z end end end
+local function finite(n) return type(n)=="number" and n==n and math.abs(n)<1e9 end
+local function validColor(s) return type(s)=="string" and s:match("^#%x%x%x%x%x%x$")~=nil end
+local function colorOf(s) return rgb(tonumber(s:sub(2,3),16),tonumber(s:sub(4,5),16),tonumber(s:sub(6,7),16)) end
+local function coords(z) return string.format("%.9g, %.9g, %.9g",z.x,z.y,z.z) end
+local function parse(s)
+    s=s:gsub("^%s*CFrame%.new%s*%(",""):gsub("^%s*Vector3%.new%s*%(",""):gsub("%)%s*$","")
+    local a,b,c=s:match("^%s*([^,%s]+)%s*,%s*([^,%s]+)%s*,%s*([^,%s]+)%s*$")
+    if not a then a,b,c=s:match("^%s*(%S+)%s+(%S+)%s+(%S+)%s*$") end
+    a,b,c=tonumber(a),tonumber(b),tonumber(c); if finite(a) and finite(b) and finite(c) then return a,b,c end
+end
+local cfgPath="ScriptV3_"..tostring(game.PlaceId).."_"..tostring(player.UserId)..".json"
+local function decodeConfig(raw)
+    local ok,data=pcall(function() return Http:JSONDecode(raw) end)
+    if not ok or type(data)~="table" or data.version~=1 or type(data.zones)~="table" or #data.zones>300 then return false end
+    local result,seen={},{}
+    for _,z in ipairs(data.zones) do
+        if type(z)~="table" or type(z.id)~="string" or #z.id>80 or seen[z.id] or type(z.name)~="string" or #z.name<1 or #z.name>80 or not table.find(categories,z.cat) or not finite(z.x) or not finite(z.y) or not finite(z.z) or not validColor(z.color) or type(z.threshold)~="number" or z.threshold~=z.threshold or z.threshold<0 or z.threshold>1e30 then return false end
+        seen[z.id]=true; result[#result+1]=z
+    end
+    if #result==0 then return false end
+    -- Merge new built-in PP zones into older saved configurations.
+    -- Keep existing custom points and user-edited zones intact.
+    for i=5,10 do
+        local id="p"..i
+        local default=byId(id)
+        if not seen[id] and default then
+            local insertAt=#result+1
+            for j,entry in ipairs(result) do
+                if entry.id=="p"..(i-1) then insertAt=j+1; break end
+            end
+            table.insert(result,insertAt,table.clone(default))
+            seen[id]=true
+        end
+    end
+    if #result>300 then return false end
+    zones=result; return true
+end
+local loadNote=""
+if type(readfile)=="function" then local ok,raw=pcall(readfile,cfgPath); if ok then loadNote=decodeConfig(raw) and "Saved zones loaded" or "Invalid config; defaults kept" end end
+local function encoded() return Http:JSONEncode({version=1,zones=zones}) end
+local exportBox, farm
+local function copy(s)
+    if type(setclipboard)=="function" then local ok=pcall(setclipboard,s); if ok then say("Copied to clipboard"); return end end
+    exportBox.Text=s
+    switch("Configuration")
+    local configPage=pages.Configuration
+    if configPage then configPage.CanvasPosition=Vector2.new(0,0) end
+    exportBox:CaptureFocus(); exportBox.CursorPosition=#s+1; exportBox.SelectionStart=1; say("Clipboard unavailable: Ctrl+C in the text field")
+end
+farm=page("Farm & Teleports","Choose a training zone or a saved location.")
+local selectSec=section(farm,"Training zones")
+local chips,chipSize=row(selectSec,#categories)
+local cat="General"; local selectedId=zones[1].id; local catButtons={}
+button(selectSec,"Edit selected zone",function() switch("Zone Editor") end)
+button(selectSec,"Return settings",function() switch("Return on Death") end)
+local zoneList=create("Frame",selectSec,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}); layout(zoneList,5)
+local edit=section(page("Zone Editor","Edit saved locations, coordinates and colors."),"Zone editor")
+local nameBox=field(edit,"Zone name",""); local coordBox=field(edit,"X, Y, Z or CFrame.new(X,Y,Z)",""); local colorBox=field(edit,"Color #RRGGBB","")
+local zoneInfo=text(edit,"",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,28)})
+local returnSec=section(page("Return on Death","Choose a saved destination and manage return settings."),"Return on death")
+local returnId,returnEnabled,returnGeneration=nil,false,0
+local returnLabel=text(returnSec,"Destination: none",12,{TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+local function refreshReturn() local z=byId(returnId); returnLabel.Text="Destination: "..(z and z.name or "none") end
+local function refreshEditor()
+    local z=byId(selectedId)
+    if not z then nameBox.Text=""; coordBox.Text=""; colorBox.Text="#E65361"; zoneInfo.Text="No selected zone"; return end
+    nameBox.Text=z.name; coordBox.Text=coords(z); colorBox.Text=z.color; zoneInfo.Text="Category: "..z.cat.."  |  ID: "..z.id; refreshReturn()
+end
+local function redraw()
+    for _,c in ipairs(zoneList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+    for n,b in pairs(catButtons) do b.TextColor3=n==cat and C.accent or C.dim end
+    for _,z in ipairs(zones) do if z.cat==cat then
+        local item=z
+        local names={f={"19 FS","100K FS","1B FS","100B FS","10T FS"},p={"1M PP","1B PP","1T PP","1Qa PP","100Qa PP","10Qi PP","1Sx PP","250Sx PP","60Sp PP","15Oc PP"},b={"100 BT","10K BT","100K BT","1M BT","10M BT","1B BT","100B BT","10T BT"}}
+        local prefix,number=z.id:match("^([fpb])(%d+)$")
+        local required=prefix and names[prefix] and names[prefix][tonumber(number)]
+        local label=required and ("Zone "..number.." — "..required) or z.name
+        local b=button(zoneList,(z.id==selectedId and "●  " or "○  ")..label,function() selectedId=item.id; refreshEditor(); redraw() end,{TextXAlignment=Enum.TextXAlignment.Left,TextColor3=colorOf(z.color),BackgroundColor3=z.id==selectedId and C.border or C.card}); b:SetAttribute("FixedTextColor",true); create("UIPadding",b,{PaddingLeft=UDim.new(0,10)})
+    end end
+end
+for _,n in ipairs(categories) do local category=n; catButtons[n]=button(chips,n,function() cat=category; selectedId=nil; for _,z in ipairs(zones) do if z.cat==cat then selectedId=z.id; break end end; refreshEditor(); redraw() end,{Size=chipSize,TextSize=11}) end
+local function teleport(z)
+    if not z then say("Select a zone first"); return false end
+    local root=rootOf(player); if not root then say("Character not ready"); return false end
+    root.CFrame=CFrame.new(z.x,z.y,z.z); say("Teleported: "..z.name)
+    return true
+end
+local milestones = {
+    FSTxt={{id="f1",training=19},{id="f2",training=99999},{id="f3",training=1.001e9},{id="f4",training=1.001e11},{id="f5",training=1.001e13}},
+    PPTxt={{id="p1",training=1.001e6},{id="p2",training=1.001e9},{id="p3",training=1.001e12},{id="p4",training=1.001e15},{id="p5",training=1e17},{id="p6",training=1e19},{id="p7",training=1e21},{id="p8",training=2.5e23},{id="p9",training=6e25},{id="p10",training=1.5e28}},
+    BTTxt={}
+}
+for i,n in ipairs({100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}) do
+    milestones.BTTxt[i]={id="b"..i,single=n/20,training=n*4}
+end
+local function milestone(key,value,threshold)
+    if value==nil then return nil,nil end
+    local best,nextZone
+    for _,m in ipairs(milestones[key] or {}) do
+        if byId(m.id) then
+            if value>=m[threshold] then best=m else nextZone=m; break end
+        end
+    end
+    return best,nextZone
+end
+local function autoZone()
+    local key=({Fist="FSTxt",Psychic="PPTxt",Body="BTTxt"})[cat]
+    local snapshot=statAPI.read(); local stat=key and snapshot[key]
+    if not stat or stat.number==nil then say("Select Fist, Psychic or Body; stat must be readable"); return end
+    local best=milestone(key,stat.number,"training"); local z=best and byId(best.id)
+    if not z then say("No eligible zone"); return end
+    selectedId=z.id; refreshEditor(); redraw(); teleport(z)
+end
+local a,s=row(selectSec,2); a.LayoutOrder=-1; chips.LayoutOrder=-2; selectSec:FindFirstChildOfClass("TextLabel").LayoutOrder=-3; button(a,"Teleport selected",function() teleport(byId(selectedId)) end,{Size=s}); button(a,"Best zone by stat",autoZone,{Size=s})
+local function current() local r=rootOf(player); if not r then say("Character not ready"); return end; local p=r.Position; return string.format("%.9g, %.9g, %.9g",p.X,p.Y,p.Z) end
+local e,es=row(edit,2); button(e,"Use current position",function() local v=current(); if v then coordBox.Text=v; say("Coordinates inserted; save changes to apply") end end,{Size=es}); button(e,"Copy current position",function() local v=current(); if v then copy("CFrame.new("..v..")") end end,{Size=es})
+local function inputs()
+    local n=nameBox.Text:match("^%s*(.-)%s*$"); local x,y,z=parse(coordBox.Text); local c=colorBox.Text
+    if n=="" or #n>80 or not x or not validColor(c) then say("Enter name, three valid coordinates and #RRGGBB color"); return end
+    return n,x,y,z,c
+end
+local er,ers=row(edit,2)
+button(er,"Apply changes",function() local z=byId(selectedId); if not z then say("Select a zone"); return end; local n,x,y,v,c=inputs(); if not n then return end; z.name,z.x,z.y,z.z,z.color=n,x,y,v,c; refreshEditor(); redraw(); say("Zone updated; Save config to persist") end,{Size=ers})
+button(er,"Create custom point",function() local n,x,y,z,c=inputs(); if not n then return end; local id=Http:GenerateGUID(false); add(id,"Custom",n,x,y,z,0,c); selectedId=id; cat="Custom"; refreshEditor(); redraw(); say("Custom point created; Save config to persist") end,{Size=ers})
+local cr,cs=row(edit,2)
+button(cr,"Copy zone CFrame",function() local z=byId(selectedId); if z then copy("CFrame.new("..coords(z)..")") else say("Select a zone") end end,{Size=cs})
+button(cr,"Delete custom point",function() local z=byId(selectedId); if not z or z.cat~="Custom" then say("Only custom points can be deleted"); return end; for i,v in ipairs(zones) do if v.id==z.id then table.remove(zones,i); break end end; if returnId==z.id then returnId=nil; returnGeneration=returnGeneration+1 end; selectedId=nil; refreshEditor(); refreshReturn(); redraw(); say("Custom point removed") end,{Size=cs})
+button(returnSec,"Use selected zone as return destination",function() if not byId(selectedId) then say("Select a zone first"); return end; returnId=selectedId; returnGeneration=returnGeneration+1; refreshReturn(); say("Return destination selected") end)
+toggle(returnSec,"Return on death (5s)",false,function(v) returnEnabled=v; returnGeneration=returnGeneration+1; say(v and (returnId and "Return enabled" or "Choose return destination") or "Return disabled") end)
+local saveSec=section(page("Configuration","Import, export and save your location configuration."),"Configuration")
+exportBox=field(saveSec,"Export / paste JSON here","",{TextSize=11,Font=Enum.Font.Code,Size=UDim2.new(1,0,0,42),MultiLine=true,TextWrapped=true})
+local sr,ss=row(saveSec,2)
+button(sr,"Save config",function() if type(writefile)=="function" then local ok=pcall(writefile,cfgPath,encoded()); if ok then say("Saved to "..cfgPath); return end end; copy(encoded()); say("File save unavailable; export JSON and keep it externally") end,{Size=ss})
+button(sr,"Export JSON",function() copy(encoded()) end,{Size=ss})
+button(saveSec,"Copy selected point as Lua",function() local z=byId(selectedId); if not z then say("Select a zone"); return end; copy(string.format("add(%q, %q, %q, %.9g, %.9g, %.9g, %.17g, %q)",z.id,z.cat,z.name,z.x,z.y,z.z,z.threshold,z.color)) end)
+button(saveSec,"Import JSON from field",function() if not decodeConfig(exportBox.Text) then say("Invalid configuration; current zones kept"); return end; cat=zones[1].cat; selectedId=zones[1].id; returnGeneration=returnGeneration+1; if not byId(returnId) then returnId=nil end; refreshEditor(); refreshReturn(); redraw(); say("Imported; Save config to persist") end)
+local loops={}
+local managedTrainingActive=false
+local function periodic(parent,name,interval,fn)
+    local revision=0; local set
+    set=toggle(parent,name,false,function(enabled)
+        revision=revision+1; local rev=revision; loops[name]=enabled
+        if name=="Fist" and enabled and managedTrainingActive then
+            loops[name]=false; set(false); say("Fist is managed by Auto Train; stop Auto Train first"); return
+        end
+        if not enabled then return end
+        task.spawn(function()
+            while alive and loops[name] and rev==revision do
+                local ok,err=pcall(fn)
+                if not ok then loops[name]=false; set(false); say(name..": "..tostring(err)); break end
+                task.wait(interval)
+            end
+        end)
+    end)
+    return set
+end
+local training=section(page("Training Actions","Existing training controls in one place."),"Training actions")
+local function trainingAction(key,globalName)
+    local action=key
+    if globalName then local env=type(getgenv)=="function" and getgenv() or _G; action=env[globalName]; if not action then if globalName=="fiststat" then action=fiststat else action=ppstat end end end
+    if type(action)~="string" then error("Original action variable missing: "..tostring(globalName)) end
+    remote({action})
+end
+local setManualFist=periodic(training,"Fist",.25,function() trainingAction(nil,"fiststat") end)
+local function takeFistControl()
+    if loops.Fist then loops.Fist=false; setManualFist(false) end
+end
+periodic(training,"Psychic",.25,function() trainingAction(nil,"ppstat") end)
+periodic(training,"Jump",.25,function() trainingAction("Add_JF_Request") end)
+periodic(training,"Speed",.25,function() trainingAction("Add_MS_Request") end)
+button(training,"Split",function() local ch=player.Character; local torso=ch and ch:FindFirstChild("UpperTorso"); local waist=torso and torso:FindFirstChild("Waist"); if waist then waist:Destroy(); say("Split applied") else say("Waist not available") end end)
+-- Misc: one shared selected player, live list, independent switches.
+local misc=page("Misc","General utilities and session controls.")
+local playersSec=section(page("Players","Player selection and existing player controls."),"Target player")
+local chosenId
+local chosenLabel=text(playersSec,"Selected: none",12,{TextColor3=C.dim})
+local search=field(playersSec,"Search player name","")
+local playerList=create("ScrollingFrame",playersSec,{BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,116),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4}); corner(playerList); pad(playerList,5); layout(playerList,4)
+local function redrawPlayers()
+    for _,c in ipairs(playerList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+    local q=search.Text:lower(); local list=Players:GetPlayers(); table.sort(list,function(a,b) return a.Name:lower()<b.Name:lower() end)
+    for _,p in ipairs(list) do if p~=player and (p.Name:lower():find(q,1,true) or p.DisplayName:lower():find(q,1,true)) then
+        local target=p; button(playerList,(p.UserId==chosenId and "● " or "")..p.DisplayName.."  (@"..p.Name..")",function() chosenId=target.UserId; chosenLabel.Text="Selected: "..target.Name; redrawPlayers() end,{Size=UDim2.new(1,-5,0,30),TextColor3=p.UserId==chosenId and C.accent or C.text})
+    end end
+end
+connect(search:GetPropertyChangedSignal("Text"),redrawPlayers); connect(Players.PlayerAdded,redrawPlayers); connect(Players.PlayerRemoving,function(p) if p.UserId==chosenId then chosenId=nil; chosenLabel.Text="Selected: none" end; task.defer(function() if alive then redrawPlayers() end end) end); redrawPlayers()
+local function targetRoot() return rootOf(chosenId and Players:GetPlayerByUserId(chosenId)) end
+local movement=playersSec
+local function tpPlayer(sit)
+    local r,h=rootOf(player); local t=targetRoot(); if not r or not t then return false end
+    r.CFrame=sit and (t.CFrame*CFrame.new(0,2,1)) or t.CFrame
+    if sit then h.Sit=true end; return true
+end
+button(movement,"TP to player",function() if not tpPlayer(false) then say("Select a living target player") else say("Teleported to selected player") end end)
+periodic(movement,"Sit on head",.15,function() tpPlayer(true) end)
+periodic(movement,"TP spam",.2,function() tpPlayer(false) end)
+local skills=playersSec
+periodic(skills,"Spam R",.5,function() local r=rootOf(player); if r then local p=r.Position; remote({"Skill_SpherePunch",Vector3.new(p.X,999999,p.Z)}) end end)
+periodic(skills,"Spam C",.35,function() if rootOf(player) then remote({"Skill_Punch","Left"}); remote({"Skill_Punch","Right"}) end end)
+-- Spectate follows the selected player's character, including after respawn.
+do
+    local watching=false
+    local cameraOwned=false
+    local savedType,savedSubject
+    local function restoreCamera()
+        if not cameraOwned then return end
+        cameraOwned=false
+        local cam=workspace.CurrentCamera
+        if not cam then return end
+        local ch=player.Character
+        local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+        if hum then cam.CameraSubject=hum
+        elseif savedSubject and savedSubject.Parent then cam.CameraSubject=savedSubject end
+        cam.CameraType=savedType or Enum.CameraType.Custom
+        savedType,savedSubject=nil,nil
+    end
+    local setSpectate
+    local function updateSpectate()
+        if not watching then return end
+        local target=chosenId and Players:GetPlayerByUserId(chosenId)
+        if not target then
+            watching=false; setSpectate(false); restoreCamera(); say("Spectate stopped: no target")
+            return
+        end
+        local ch=target.Character
+        local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+        local cam=workspace.CurrentCamera
+        if not cam or not hum or hum.Health<=0 then return end
+        if not cameraOwned then
+            savedType,savedSubject=cam.CameraType,cam.CameraSubject
+            cameraOwned=true
+        end
+        if cam.CameraType~=Enum.CameraType.Custom then cam.CameraType=Enum.CameraType.Custom end
+        if cam.CameraSubject~=hum then cam.CameraSubject=hum end
+    end
+    setSpectate=toggle(playersSec,"Spectate",false,function(v)
+        watching=v
+        if v then
+            updateSpectate()
+            if watching then say("Spectating selected player") end
+        else
+            restoreCamera(); say("Spectate off")
+        end
+    end)
+    connect(Players.PlayerRemoving,function(p)
+        if watching and not chosenId then
+            watching=false; setSpectate(false); restoreCamera(); say("Spectate stopped: player left")
+        end
+    end)
+    task.spawn(function()
+        while alive and gui.Parent do
+            updateSpectate(); task.wait(.2)
+        end
+    end)
+    gui.Destroying:Connect(function() watching=false; restoreCamera() end)
+end
+local resp=section(misc,"Session utilities")
+-- Locally rendered player outlines and nametags. No server requests.
+do
+    local enabled=false
+    local showHealth,showDistance=false,false
+    local markers={}
+    local fontOptions={
+        {name="Regular", font=Enum.Font.Gotham},
+        {name="Medium", font=Enum.Font.GothamMedium},
+        {name="Bold", font=Enum.Font.GothamBold},
+    }
+    local selectedFont=2
+    local settings=page("Settings","Customize the appearance of Nacho Hub.")
+    local fontPanel=section(settings,"ESP font")
+    local preview=text(fontPanel,"PlayerName (@Username)\nHP: 58%  |  Dist: 8 studs",15,{
+        Font=fontOptions[selectedFont].font,TextColor3=rgb(245,245,245),TextStrokeColor3=rgb(12,12,14),TextStrokeTransparency=.35,
+        TextXAlignment=Enum.TextXAlignment.Center,Size=UDim2.new(1,0,0,48),LayoutOrder=1})
+    preview:SetAttribute("FixedTextColor",true)
+    preview.BackgroundTransparency=0; preview.BackgroundColor3=rgb(53,55,62); corner(preview,6)
+    preview:SetAttribute("PaletteSwatch",true)
+    local fontRow,fontSize=row(fontPanel,#fontOptions)
+    fontRow.LayoutOrder=0
+    local fontButtons={}
+    local function selectFont(index)
+        selectedFont=index
+        local font=fontOptions[index].font
+        preview.Font=font
+        for i,b in ipairs(fontButtons) do
+            b.TextColor3=i==index and C.accent or C.dim
+            b.BackgroundColor3=i==index and C.border or C.card
+        end
+        for _,m in pairs(markers) do
+            if m.label and m.label.Parent then m.label.Font=font end
+        end
+    end
+    for i,option in ipairs(fontOptions) do
+        local index=i
+        fontButtons[i]=button(fontRow,option.name,function() selectFont(index) end,{
+            Size=fontSize,Font=option.font,LayoutOrder=i})
+    end
+    selectFont(selectedFont)
+    local function updateTag(p,hum,ch,m)
+        local lines={p.DisplayName.." (@"..p.Name..")"}
+        local extra={}
+        if showHealth then
+            local percent=hum.MaxHealth>0 and math.clamp(hum.Health/hum.MaxHealth*100,0,100) or nil
+            extra[#extra+1]=percent and string.format("HP: %.0f%%",percent) or "HP: --"
+        end
+        if showDistance then
+            local own= rootOf(player)
+            local target=ch:FindFirstChild("HumanoidRootPart")
+            extra[#extra+1]=(own and target) and string.format("Dist: %.0f studs",(own.Position-target.Position).Magnitude) or "Dist: --"
+        end
+        if #extra>0 then lines[#lines+1]=table.concat(extra,"  |  ") end
+        m.label.Text=table.concat(lines,"\n")
+        m.tag.Size=UDim2.fromOffset(245,#extra>0 and 42 or 22)
+    end
+    local function remove(p)
+        local m=markers[p]
+        if not m then return end
+        if m.highlight then m.highlight:Destroy() end
+        if m.tag then m.tag:Destroy() end
+        markers[p]=nil
+    end
+    local function clear()
+        for p in pairs(markers) do remove(p) end
+    end
+    local function refreshESP()
+        if not enabled then return end
+        for p in pairs(markers) do
+            if p.Parent~=Players or markers[p].character~=p.Character then remove(p) end
+        end
+        for _,p in ipairs(Players:GetPlayers()) do
+            if p~=player then
+                local ch=p.Character
+                local head=ch and ch:FindFirstChild("Head")
+                local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+                if not ch or not head or not hum or hum.Health<=0 then
+                    remove(p)
+                elseif not markers[p] then
+                    local highlight=create("Highlight",ch,{Name="NachoESPHighlight",Adornee=ch,DepthMode=Enum.HighlightDepthMode.AlwaysOnTop,FillColor=rgb(230,83,97),FillTransparency=.78,OutlineColor=rgb(230,83,97),OutlineTransparency=0})
+                    local tag=create("BillboardGui",head,{Name="NachoESPTag",Adornee=head,AlwaysOnTop=true,Size=UDim2.fromOffset(170,22),StudsOffset=Vector3.new(0,3,0)})
+                    local label=text(tag,"",12,{Font=fontOptions[selectedFont].font,Size=UDim2.fromScale(1,1),TextColor3=rgb(245,245,245),TextStrokeColor3=rgb(12,12,14),TextStrokeTransparency=.35,TextXAlignment=Enum.TextXAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd})
+                    markers[p]={character=ch,highlight=highlight,tag=tag,label=label}
+                end
+                if markers[p] and hum then updateTag(p,hum,ch,markers[p]) end
+            end
+        end
+    end
+    local espPanel=section(page("ESP","Display options for player outlines and labels."),"Overlay settings")
+    toggle(espPanel,"ESP",false,function(v)
+        enabled=v
+        if v then refreshESP() else clear() end
+        say(v and "ESP enabled" or "ESP off")
+    end)
+    toggle(espPanel,"ESP Health %",false,function(v)
+        showHealth=v; if enabled then refreshESP() end
+    end)
+    toggle(espPanel,"ESP Distance",false,function(v)
+        showDistance=v; if enabled then refreshESP() end
+    end)
+    connect(Players.PlayerRemoving,remove)
+    task.spawn(function()
+        while alive and gui.Parent do
+            if enabled then refreshESP() end
+            task.wait(.5)
+        end
+    end)
+    gui.Destroying:Connect(function() enabled=false; clear() end)
+end
+-- Explicit two-step launch of user-specified third-party code.
+do
+    local armedUntil=0
+    local busy=false
+    local launchButton
+    launchButton=button(resp,"INF Yield",function()
+        if busy then return end
+        if time()>armedUntil or armedUntil==0 then
+            armedUntil=time()+8
+            launchButton.Text="Confirm INF Yield (external code)"
+            say("External code is unverified. Click again within 8 seconds to run.")
+            local stamp=armedUntil
+            task.delay(8,function()
+                if alive and launchButton.Parent and armedUntil==stamp and not busy then
+                    armedUntil=0; launchButton.Text="INF Yield"
+                end
+            end)
+            return
+        end
+        armedUntil=0; busy=true; launchButton.Text="Loading INF Yield..."
+        task.spawn(function()
+            local ok,err=pcall(function()
+                local source=game:HttpGet("https://rawscripts.net/raw/Universal-Script-Infinite-Yield-FE-239454")
+                local fn,compileError=loadstring(source)
+                assert(fn,compileError or "Unable to compile external script")
+                fn()
+            end)
+            busy=false
+            if alive and launchButton.Parent then
+                launchButton.Text="INF Yield"
+                say(ok and "INF Yield launched" or ("INF Yield: "..tostring(err)))
+            end
+        end)
+    end)
+end
+local quick=false
+local skipUntil=0
+local function skipVisual()
+    local intro=playerGui:FindFirstChild("IntroGui"); local gameGui=playerGui:FindFirstChild("ScreenGui"); local blur=Lighting:FindFirstChild("Blur")
+    if intro and intro:IsA("ScreenGui") then intro.Enabled=false end
+    if gameGui and gameGui:IsA("ScreenGui") then gameGui.Enabled=true end
+    if blur and blur:IsA("BlurEffect") then blur.Enabled=false end
+end
+local function quickRespawn()
+    skipUntil=os.clock()+6; skipVisual()
+    local ok,err=pcall(remote,{"Respawn"}); if not ok then say(err) else say("Respawn requested; server controls timing") end
+end
+toggle(resp,"Quick respawn on death",false,function(v) quick=v; if not v then skipUntil=0 end end)
+button(resp,"Quick respawn now",quickRespawn)
+do
+    local antiAfk=false
+    local interval=540 -- 9 minutes
+    local generation=0
+    local function schedule(token)
+        task.delay(interval,function()
+            if not alive or not gui.Parent or not antiAfk or token~=generation then return end
+            local ok=pcall(function() local vu=game:GetService("VirtualUser"); vu:CaptureController(); vu:ClickButton2(Vector2.new(0,0)) end)
+            if not ok then showState("Anti-AFK","ERR"); say("Anti-AFK unavailable in this client") else showState("Anti-AFK","ON") end
+            if alive and gui.Parent and antiAfk and token==generation then schedule(token) end
+        end)
+    end
+    toggle(resp,"Anti-AFK",false,function(v)
+        antiAfk=v; generation=generation+1
+        say(v and "Anti-AFK enabled (every 9 minutes; client support required)" or "Anti-AFK off")
+        if v then schedule(generation) end
+    end)
+end
+local deathAt,deathConn
+local lifeStarted=time()
+local lifeEnded=nil
+local function watchCharacter(ch)
+    if not alive or player.Character~=ch then return end
+    if deathConn then deathConn:Disconnect(); deathConn=nil end
+    local hum=ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid",10)
+    if not alive or player.Character~=ch or not hum then return end
+    deathConn=hum.Died:Connect(function() lifeEnded=time(); deathAt=os.clock(); if quick then quickRespawn() end end)
+end
+connect(player.CharacterAdded,function(ch)
+    lifeStarted=time(); lifeEnded=nil
+    returnGeneration=returnGeneration+1; local token=returnGeneration
+    local delay=deathAt and math.max(0,5-(os.clock()-deathAt)) or 5; deathAt=nil
+    if returnEnabled and byId(returnId) then
+        task.delay(delay,function()
+            if not alive or not returnEnabled or token~=returnGeneration or player.Character~=ch then return end
+            ch:WaitForChild("HumanoidRootPart",15); ch:WaitForChild("Humanoid",15)
+            if alive and returnEnabled and token==returnGeneration and player.Character==ch then local z=byId(returnId); if z then teleport(z) end end
+        end)
+    end
+    watchCharacter(ch)
+end)
+if player.Character then task.spawn(watchCharacter,player.Character) end
+task.spawn(function() while alive do if os.clock()<skipUntil then skipVisual() end; task.wait(.15) end end)
+gui.Destroying:Connect(function()
+    alive=false; returnEnabled=false; returnGeneration=returnGeneration+1; drag=nil; miniDrag=nil
+    for _,c in ipairs(connections) do c:Disconnect() end
+    if deathConn then deathConn:Disconnect() end
+end)
+do
+local sessionPanel = resp
+local teleportService = game:GetService("TeleportService")
+local reconnecting = false
+local rejoinButton
+local rejoinStatus = text(sessionPanel, "", 13, {
+    Name = "RejoinStatus",
+    LayoutOrder = 1,
+    TextColor3 = C.dim,
+    TextWrapped = true,
+    Size = UDim2.new(1, 0, 0, 0),
+    AutomaticSize = Enum.AutomaticSize.Y,
+    Visible = false,
+})
+local function showRejoinStatus(message, color)
+    rejoinStatus.Text = message
+    rejoinStatus.TextColor3 = color
+    rejoinStatus.Visible = true
+end
+local function rejoinFailed(message)
+    reconnecting = false
+    rejoinButton.Text = "Rejoin"
+    rejoinButton.Interactable = true
+    showRejoinStatus(message, C.accent)
+end
+rejoinButton = button(sessionPanel, "Rejoin", function()
+    if reconnecting then
+        return
+    end
+    if game.PlaceId == 0 or game.JobId == "" then
+        rejoinFailed("Rejoin is available in a published server.")
+        return
+    end
+    reconnecting = true
+    rejoinButton.Text = "Rejoining…"
+    rejoinButton.Interactable = false
+    showRejoinStatus("Connecting to this place…", C.dim)
+    -- TeleportAsync requires a server script. This button uses the client API.
+    local ok = pcall(function()
+        teleportService:Teleport(game.PlaceId, player)
+    end)
+    if not ok and alive and reconnecting then
+        rejoinFailed("Unable to rejoin. Try again.")
+    end
+end, {Name = "Rejoin"})
+connect(teleportService.TeleportInitFailed, function(who, _, message, placeId)
+    if reconnecting and who == player and placeId == game.PlaceId then
+        rejoinFailed(message ~= "" and message or "Unable to rejoin. Try again.")
+    end
+end)
+
+end
+
+-- Progress and fixation tools imported from the Codex version.
+do
+local function buildProgress()
+    local api=statAPI
+    local none=api.none
+    local snapshot={}
+    local auto=page("Auto","FS / PP zone progression, or BT / BT + FS training without Chains.")
+    local picker=section(auto,"Training stat")
+    local choiceRow,choiceSize=row(picker,4)
+    local key="FSTxt"
+    local mode="FS"
+    local controls={}
+    local trainingPanel=section(auto,"Training milestone")
+    local currentStat=text(trainingPanel,none,13)
+    local eligible=text(trainingPanel,none,13)
+    local nextLabel=text(trainingPanel,none,13)
+    local currentZone=text(trainingPanel,"Current zone: unknown",13,{TextColor3=C.dim})
+    local progressRemaining=text(trainingPanel,"Remaining: —",13,{TextColor3=C.dim})
+    local progressTrack=create("Frame",trainingPanel,{Name="MilestoneProgressTrack",BackgroundColor3=C.border,BorderSizePixel=0,Size=UDim2.new(1,0,0,8),ClipsDescendants=true})
+    corner(progressTrack,4)
+    local progressFill=create("Frame",progressTrack,{Name="MilestoneProgressFill",BackgroundColor3=C.green,BorderSizePixel=0,Size=UDim2.new(0,0,1,0)})
+    corner(progressFill,4)
+    local progressCaption=text(trainingPanel,"Progress: —",12,{TextColor3=C.dim})
+    local function statName() return ({FSTxt="FS",BTTxt="BT",PPTxt="PP"})[key] or "Stat" end
+    local function zoneText(id)
+        if not id then return "unknown" end
+        local n=id:match("^[fpb](%d+)$")
+        for _,m in ipairs(milestones[key] or {}) do
+            if m.id==id then
+                return "Zone "..(n or id).." — "..api.format(m.training).." "..statName()
+            end
+        end
+        return n and ("Zone "..n) or "unknown"
+    end
+    local function renderProgress(value,target,final)
+        local ratio=0
+        if not api.finite(value) or value<0 then
+            progressRemaining.Text="Remaining "..statName()..": —"
+            progressCaption.Text="Progress: waiting for stat"
+        elseif target and api.finite(target.training) and target.training>0 then
+            ratio=math.clamp(value/target.training,0,1)
+            progressRemaining.Text="Remaining "..statName()..": "..api.format(math.max(0,target.training-value))
+            progressCaption.Text=string.format("Progress: %.1f%% of next threshold",ratio*100)
+        elseif final then
+            ratio=1
+            progressRemaining.Text="Remaining "..statName()..": 0"
+            progressCaption.Text="Highest configured zone requirement reached"
+        else
+            progressRemaining.Text="Remaining "..statName()..": —"
+            progressCaption.Text="Progress: no configured target"
+        end
+        progressFill.Size=UDim2.new(ratio,0,1,0)
+    end
+    local autoNote=text(trainingPanel,"Auto Teleport: OFF",12,{TextColor3=C.dim})
+    local monitorEnabled=false
+    local npcFarmActive=false
+    local npcCycleActive=false
+    local activeZoneId=nil
+    local pending=nil
+    local failedId=nil
+    local combinedReady=false
+    local managedCharacter=nil
+    local managedLastMove=-math.huge
+    local combinedError=nil
+    local comboFS=text(trainingPanel,"FS: --",12,{TextColor3=C.dim})
+    local comboNote=text(trainingPanel,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+    local function isBTMode() return mode=="BT" or mode=="BT+FS" end
+    local function btZoneLabel(id)
+        local n=id and id:match("^b(%d+)$")
+        return n and ("Zone "..n) or "unknown"
+    end
+    local function btNearby(root)
+        if not root then return nil end
+        local closest,distance=nil,12
+        for _,m in ipairs(milestones.BTTxt) do
+            local z=byId(m.id)
+            if z then
+                local d=(root.Position-Vector3.new(z.x,z.y,z.z)).Magnitude
+                if d<=distance then closest,distance=m.id,d end
+            end
+        end
+        return closest
+    end
+    local function detectZone()
+        local root=rootOf(player); if not root then return nil end
+        local closest,distance=nil,150
+        for _,m in ipairs(milestones[key] or {}) do
+            local z=byId(m.id)
+            if z then
+                local d=(root.Position-Vector3.new(z.x,z.y,z.z)).Magnitude
+                if d<distance then closest,distance=z.id,d end
+            end
+        end
+        return closest
+    end
+    local function resetMonitor()
+        activeZoneId=detectZone(); pending=nil; failedId=nil
+        combinedReady=false; combinedError=nil; managedCharacter=nil; managedLastMove=-math.huge
+    end
+    local function syncMode()
+        managedTrainingActive=monitorEnabled and isBTMode()
+        if managedTrainingActive then takeFistControl() end
+    end
+    toggle(trainingPanel,"Auto Train / Teleport",false,function(v)
+        monitorEnabled=v; resetMonitor(); syncMode(); say(v and "Auto Train enabled" or "Auto Train off")
+    end)
+    local returnPanel=section(auto,"Return on Death milestone")
+    local returnEligible=text(returnPanel,none,13)
+    local returnNext=text(returnPanel,none,13)
+    local function showMilestone(a,b,value,threshold)
+        local best,nextZone=milestone(key,value,threshold)
+        local function desc(m)
+            local n=m.id:match("^[fpb](%d+)$") or m.id
+            return "Zone "..n.." — "..api.format(m[threshold]).." "..statName()
+        end
+        a.Text="Eligible zone: "..(best and desc(best) or none)
+        b.Text=nextZone and ("Next zone: "..desc(nextZone)) or (value and "Highest milestone reached" or "Waiting for a readable stat")
+    end
+    -- BT is trained by the zone itself. The 4x threshold is the existing no-Chains policy.
+    -- FS uses only the pre-existing Fist action; no dual-weight equip, new remotes or bypass.
+    local function renderManagedBT()
+        local readings=api.readMonitor()
+        local bt,fs=readings.BTTxt,readings.FSTxt
+        local number=bt and bt.number
+        local best,following=milestone("BTTxt",number,"training")
+        local root=rootOf(player)
+        local ch=player.Character
+        local detected=btNearby(root)
+        local now=time()
+        combinedReady=false
+        currentStat.Text="BT: "..(bt and bt.display or none)
+        comboFS.Text="FS: "..(fs and fs.display or none)
+        comboFS.Visible=mode=="BT+FS"
+        comboNote.Visible=true
+        comboNote.Text=mode=="BT+FS" and "FS weights: equip manually if supported. Chains must be off." or "BT trains passively in the zone; Chains must be off."
+        eligible.Text="Eligible zone: "..(best and zoneText(best.id) or "none")
+        nextLabel.Text=following and ("Next zone: "..zoneText(following.id)) or (number and best and "Highest milestone reached" or "Waiting for BT data")
+        currentZone.Text="Current zone: "..zoneText(detected)
+        renderProgress(number,following,best~=nil and following==nil)
+        returnPanel.Visible=true; showMilestone(returnEligible,returnNext,number,"single")
+        for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
+        local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
+        if not monitorEnabled then note("Auto Train: OFF"); return end
+        if ch~=managedCharacter then
+            managedCharacter=ch; pending=nil; failedId=nil; managedLastMove=-math.huge; combinedError=nil
+        end
+        if npcFarmActive or npcCycleActive or returnEnabled then
+            pending=nil; failedId=nil
+            note(npcCycleActive and "Paused: NPC Zone Cycle active" or npcFarmActive and "Paused: NPC Stack active" or "Paused: turn off Return on Death first"); return
+        end
+        if not root or not ch then pending=nil; note("Waiting for respawn"); return end
+        if ch:FindFirstChild("SPTS_BT_Weight") then pending=nil; note("Paused: remove Chains manually"); return end
+        if number==nil or not best then pending=nil; note("Waiting for readable BT / eligible zone"); return end
+        if pending then
+            if detected==pending.id then
+                pending=nil; failedId=nil
+            elseif now-pending.started>=4 then
+                failedId=pending.id; pending=nil
+                note("Arrival not confirmed; toggle Auto Train to retry"); return
+            else note("Verifying arrival: "..btZoneLabel(pending.id)); return end
+        end
+        if detected~=best.id then
+            if failedId==best.id then note("Arrival not confirmed; toggle Auto Train to retry"); return end
+            if now-managedLastMove<3 then note("Waiting for zone transition"); return end
+            local z=byId(best.id)
+            if not z then note("Zone missing"); return end
+            managedLastMove=now; pending={id=best.id,started=now}
+            local ok,moved=pcall(teleport,z)
+            if not ok or not moved then pending=nil; failedId=best.id; note("Move failed; toggle Auto Train to retry")
+            else note("Moving to "..btZoneLabel(best.id)) end
+            return
+        end
+        failedId=nil
+        combinedReady=mode=="BT+FS" and not combinedError
+        if combinedError then note("BT active | FS unavailable: "..combinedError)
+        else note(mode.." active | "..btZoneLabel(best.id),true) end
+    end
+    task.spawn(function()
+        while alive and gui.Parent do
+            if combinedReady and managedTrainingActive and mode=="BT+FS" and not npcFarmActive and not npcCycleActive and not returnEnabled then
+                local root=rootOf(player); local ch=player.Character
+                local nearby=btNearby(root)
+                if root and ch==managedCharacter and nearby and not ch:FindFirstChild("SPTS_BT_Weight") then
+                    local ok,err=pcall(trainingAction,nil,"fiststat")
+                    if not ok then combinedReady=false; combinedError="Fist action unavailable"; say("BT + FS: "..tostring(err)) end
+                end
+            end
+            task.wait(.25)
+        end
+    end)
+    local function renderAuto()
+        if isBTMode() then renderManagedBT(); return end
+        combinedReady=false; comboFS.Visible=false; comboNote.Visible=false
+        local v=snapshot[key]; local number=v and v.number
+        local detected=detectZone()
+        local now=time()
+        if pending and now-pending.started>=0.75 then
+            local destination=byId(pending.id)
+            if detected==pending.id then
+                activeZoneId=pending.id
+                say("Auto confirmed: "..(destination and destination.name or pending.id))
+                pending=nil; failedId=nil
+            elseif now-pending.started>=3 then
+                failedId=pending.id
+                say("Auto transition not confirmed: "..(destination and destination.name or pending.id).."; toggle Auto to retry")
+                pending=nil
+            end
+        end
+        if not pending and detected and detected~=activeZoneId then
+            activeZoneId=detected; failedId=nil
+        end
+        if not monitorEnabled then activeZoneId=detected end
+        local active=activeZoneId and byId(activeZoneId)
+        currentZone.Text="Current zone: "..zoneText(detected)
+        autoNote.Text=monitorEnabled and "Waiting for next milestone" or "Auto Teleport: OFF"
+        autoNote.TextColor3=monitorEnabled and C.green or C.dim
+        local following,seen
+        if active then
+            for _,m in ipairs(milestones[key] or {}) do
+                if seen and byId(m.id) then following=m; break end
+                if m.id==activeZoneId then seen=true end
+            end
+        end
+        if monitorEnabled and (npcFarmActive or npcCycleActive) then
+            pending=nil; failedId=nil
+            autoNote.Text=npcCycleActive and "Training Auto paused: NPC Zone Cycle active" or "Training Auto paused: NPC Stack active"
+        elseif monitorEnabled then
+            if pending then
+                autoNote.Text="Verifying arrival: "..(byId(pending.id) and byId(pending.id).name or pending.id)
+            elseif not detected or not active then
+                autoNote.Text="Move to a known training zone first"
+                autoNote.TextColor3=C.dim
+            elseif not following then
+                autoNote.Text="Final training zone reached"
+            else
+                local z=byId(following.id)
+                if failedId==following.id then
+                    autoNote.Text="Transition not confirmed; toggle Auto to retry"
+                    autoNote.TextColor3=C.accent
+                elseif number==nil then
+                    autoNote.Text="Waiting for a readable stat"
+                elseif number>=following.training then
+                    pending={id=following.id,started=now}
+                    say("Milestone reached: "..z.name)
+                    local ok,moved=pcall(teleport,z)
+                    if not ok or not moved then
+                        pending=nil; failedId=following.id
+                        say("Auto transition failed: "..z.name.."; toggle Auto to retry")
+                        autoNote.Text="Transition failed; toggle Auto to retry"
+                        autoNote.TextColor3=C.accent
+                    else
+                        autoNote.Text="Verifying arrival: "..z.name
+                    end
+                else
+                    autoNote.Text="Waiting: "..z.name.." | Required: "..api.format(following.training)
+                end
+            end
+        end
+        currentStat.Text=statName()..": "..(v and v.display or none)
+        showMilestone(eligible,nextLabel,number,"training")
+        local best,upcoming=milestone(key,number,"training")
+        local displayTarget=active and following or (not active and upcoming or nil)
+        if active then
+            nextLabel.Text=following and ("Next zone: "..zoneText(following.id)) or "Final training zone"
+        end
+        renderProgress(number,displayTarget,best~=nil and upcoming==nil)
+        returnPanel.Visible=key=="BTTxt"
+        if returnPanel.Visible then showMilestone(returnEligible,returnNext,number,"single") end
+        for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
+    end
+    for i,c in ipairs({{"FS","FSTxt"},{"PP","PPTxt"},{"BT","BTTxt"},{"BT+FS","BTTxt"}}) do
+        local m,k=c[1],c[2]
+        controls[m]=button(choiceRow,m,function() mode=m; key=k; resetMonitor(); syncMode(); renderAuto() end,{Size=choiceSize,LayoutOrder=i})
+    end
+    -- NPC Stack: selection by Humanoid.DisplayName; manual spawn teleports are separate.
+    do
+        local names={"Bully","Gangster","Crusher","Scarface","The Bolt","Primal","Rogue","Slayer","Champion","Overlord"}
+        local groups={
+            {hp=65e6,stage=Vector3.new(575.378845,249.414474,642.005554)},
+            {hp=12e9,stage=Vector3.new(-415.460693,240.974823,15.716608)},
+            {hp=1.2e12,stage=Vector3.new(-241.785294,249.410858,-540.955261)},
+            {hp=7.8e12,stage=Vector3.new(-2192.67554,240.974823,766.203735)},
+            {hp=420e12,stage=Vector3.new(-2231.54126,246.224823,1436.20398)},
+            {hp=41.5e15,stage=Vector3.new(782.678284,2678.68481,-2986.90039)},
+            {hp=21.5e18,stage=Vector3.new(1046.74243,247.778824,-2235.57031)},
+            {hp=490e18,stage=Vector3.new(730.642395,247.778214,-2447.71948)},
+            {hp=60e21},
+            {hp=204e24},
+        }
+        local tiers,selected,buttons={},{[7]=true,[8]=true},{}
+        for i,name in ipairs(names) do tiers[string.lower(name)]=i end
+        local revision=0
+        local farmPanel=section(page("NPC Farm","Select NPC tiers by name; stack loaded NPCs at your character."),"NPC Stack")
+        local farmNote=text(farmPanel,"NPC Stack: OFF",12,{TextColor3=C.dim,LayoutOrder=1})
+        local selectionNote=text(farmPanel,"",12,{TextColor3=C.dim,LayoutOrder=2})
+        local countNote=text(farmPanel,"Local position writes: 0",12,{TextColor3=C.dim,LayoutOrder=3})
+        local setFarm
+        local function refresh()
+            local count=0
+            for i,b in pairs(buttons) do
+                local on=selected[i]==true
+                if on then count=count+1 end
+                b.Text=(on and "[ON] " or "[OFF] ").."T"..i.." - "..names[i]
+                b.TextColor3=on and C.green or C.dim
+            end
+            selectionNote.Text="Selected tiers: "..count.." / 10"
+        end
+        local function stop(reason)
+            npcFarmActive=false; revision=revision+1
+            if setFarm then setFarm(false) end
+            farmNote.Text=reason or "NPC Stack: OFF"; farmNote.TextColor3=C.dim
+            countNote.Text="Local position writes: 0"
+            say(farmNote.Text)
+        end
+        local function start()
+            if npcFarmActive then return end
+            -- Stop the old standalone NPC Stack if it is still active.
+            local standalone=_G.NPCStack
+            if type(standalone)=="table" and type(standalone.Stop)=="function" then
+                pcall(standalone.Stop)
+            end
+            revision=revision+1; local token=revision
+            npcFarmActive=true
+            farmNote.Text="NPC Stack: ON"; farmNote.TextColor3=C.green
+            say("NPC Stack enabled")
+            task.spawn(function()
+                while alive and npcFarmActive and revision==token do
+                    local ok,err=pcall(function()
+                        local root=rootOf(player)
+                        local folder=workspace:FindFirstChild("Monsters")
+                        if not root or not folder then
+                            farmNote.Text=root and "Waiting for Monsters" or "Waiting for character"
+                            countNote.Text="Local position writes: 0"
+                            return
+                        end
+                        local count=0
+                        local target=root.CFrame
+                        for _,npc in ipairs(folder:GetChildren()) do
+                            if npc:IsA("Model") then
+                                local hum=npc:FindFirstChildOfClass("Humanoid")
+                                local npcRoot=npc:FindFirstChild("HumanoidRootPart")
+                                if hum and hum.Health>0 and npcRoot and npcRoot:IsA("BasePart") then
+                                    local tier=tiers[string.lower(hum.DisplayName)]
+                                    if tier and selected[tier] then
+                                        local moved=pcall(function() npcRoot.CFrame=target end)
+                                        if moved then count=count+1 end
+                                    end
+                                end
+                            end
+                        end
+                        farmNote.Text="NPC Stack: ON"
+                        countNote.Text="Local position writes: "..count
+                    end)
+                    if not ok then stop("NPC Stack error: "..tostring(err)); break end
+                    task.wait(0.1)
+                end
+            end)
+        end
+        for i=1,10,2 do
+            local line,size=row(farmPanel,2); line.LayoutOrder=10+i
+            for j=i,i+1 do
+                local tier=j
+                buttons[tier]=button(line,"",function()
+                    selected[tier]=not selected[tier]; refresh()
+                end,{Size=size,LayoutOrder=tier})
+            end
+        end
+        local actions,actionSize=row(farmPanel,2); actions.LayoutOrder=22
+        button(actions,"Select All",function() for i=1,10 do selected[i]=true end; refresh() end,{Size=actionSize,LayoutOrder=1})
+        button(actions,"Clear All",function() table.clear(selected); refresh() end,{Size=actionSize,LayoutOrder=2})
+        local controls=section(pages["NPC Farm"],"Controls")
+        farmPanel.LayoutOrder=1; controls.LayoutOrder=2
+        setFarm=toggle(controls,"NPC Stack",false,function(on) if on then start() else stop() end end)
+        button(controls,"Detach NPC Stack",function() if browser then browser.detach("NPC Farm") end end,{LayoutOrder=2})
+        button(controls,"Open NPC Spawns",function() switch("NPC Spawns") end,{LayoutOrder=3})
+        button(controls,"Open NPC Zone Cycle",function() switch("NPC Zone Cycle") end,{LayoutOrder=5})
+        text(controls,"F7: toggle | 0.1s | Loaded NPCs only",12,{TextColor3=C.dim,LayoutOrder=4})
+        connect(UIS.InputBegan,function(input,processed)
+            if not processed and input.KeyCode==Enum.KeyCode.F7 then
+                if npcFarmActive then stop() else setFarm(true); start() end
+            end
+        end)
+        refresh()
+        -- NPC Zone Cycle: independent route, using only known spawn coordinates.
+        local stopCycle
+        do
+            local cyclePage=page("NPC Zone Cycle","Choose NPC spawn zones and set the interval between teleports.")
+            local panel=section(cyclePage,"Zone selection")
+            local chosen,zoneButtons={},{}
+            local routeNote=text(panel,"Selected zones: 0",12,{TextColor3=C.dim,LayoutOrder=1})
+            local function route()
+                local result={}
+                for i,g in ipairs(groups) do
+                    if chosen[i] and g.stage then result[#result+1]=i end
+                end
+                return result
+            end
+            local function refreshRoute()
+                for i,b in pairs(zoneButtons) do
+                    local available=groups[i].stage~=nil
+                    b.Text=(available and (chosen[i] and "[ON] " or "[OFF] ") or "[N/A] ").."T"..i.." - "..names[i]
+                    b.TextColor3=chosen[i] and C.green or C.dim
+                end
+                routeNote.Text="Selected zones: "..#route().." / 8"
+            end
+            for i=1,10,2 do
+                local line,size=row(panel,2); line.LayoutOrder=10+i
+                for j=i,i+1 do
+                    local tier=j
+                    zoneButtons[tier]=button(line,"",function()
+                        if not groups[tier].stage then return end
+                        chosen[tier]=not chosen[tier]; refreshRoute()
+                    end,{Size=size,LayoutOrder=tier,Interactable=groups[tier].stage~=nil})
+                end
+            end
+            local actions,size=row(panel,2); actions.LayoutOrder=22
+            button(actions,"Select All Available",function()
+                for i,g in ipairs(groups) do chosen[i]=g.stage~=nil end
+                refreshRoute()
+            end,{Size=size,LayoutOrder=1})
+            button(actions,"Clear All",function() table.clear(chosen); refreshRoute() end,{Size=size,LayoutOrder=2})
+            text(panel,"T9 and T10: spawn coordinates not configured.",12,{TextColor3=C.dim,LayoutOrder=23})
+            local controls=section(cyclePage,"Cycle controls")
+            panel.LayoutOrder=1; controls.LayoutOrder=2
+            local status=text(controls,"Status: OFF",12,{TextColor3=C.dim,LayoutOrder=1})
+            local nextNote=text(controls,"Next: —",12,{TextColor3=C.dim,LayoutOrder=2})
+            local currentNote=text(controls,"Last destination: —",12,{TextColor3=C.dim,LayoutOrder=3})
+            local interval=3
+            local intervalLabel=text(controls,"Teleport interval (seconds)",12,{TextColor3=C.dim,LayoutOrder=7})
+            local intervalInput=field(controls,"0.1 - 60 seconds","3",{LayoutOrder=8})
+            local intervalNote=text(controls,"0.1 - 60 seconds. Enter or click outside to apply.",12,{TextColor3=C.dim,LayoutOrder=9})
+            local function intervalText()
+                return string.format("%.2f",interval):gsub("0+$",""):gsub("%.$","")
+            end
+            local function runningText()
+                return "Status: ON | "..intervalText().." s"
+            end
+            intervalInput.FocusLost:Connect(function()
+                local value=tonumber((intervalInput.Text:gsub(",",".")))
+                if not value or value~=value or value<0.1 or value>60 then
+                    intervalInput.Text=intervalText()
+                    intervalNote.Text="Invalid interval. Enter 0.1 - 60 seconds."
+                    return
+                end
+                interval=math.floor(value*100+0.5)/100
+                intervalInput.Text=intervalText()
+                intervalNote.Text="Applied: "..intervalText().." seconds."
+                if npcCycleActive and status.Text:sub(1,10)=="Status: ON" then
+                    status.Text=runningText()
+                end
+            end)
+            local revision=0
+            local setCycle
+            local function nextTier(list,last)
+                for _,tier in ipairs(list) do if tier>last then return tier end end
+                return list[1]
+            end
+            stopCycle=function(reason)
+                npcCycleActive=false; revision=revision+1
+                if setCycle then setCycle(false) end
+                status.Text=reason or "Status: OFF"; status.TextColor3=C.dim
+                nextNote.Text="Next: —"
+            end
+            local function startCycle()
+                if npcCycleActive then return end
+                if #route()==0 then stopCycle("Select at least one available zone"); return end
+                if returnEnabled then stopCycle("Turn off Return on Death first"); return end
+                revision=revision+1; local token=revision
+                npcCycleActive=true; pending=nil; failedId=nil; combinedReady=false
+                local last=0
+                status.Text=runningText(); status.TextColor3=C.green
+                currentNote.Text="Last destination: —"
+                say("NPC Zone Cycle enabled")
+                task.spawn(function()
+                    while alive and npcCycleActive and revision==token do
+                        local ok,err=pcall(function()
+                            if returnEnabled then stopCycle("Stopped: Return on Death active"); return end
+                            local list=route()
+                            if #list==0 then stopCycle("Stopped: no zones selected"); return end
+                            local tier=nextTier(list,last)
+                            local root=rootOf(player)
+                            local ch=player.Character
+                            local hum=ch and ch:FindFirstChildOfClass("Humanoid")
+                            if not root or not hum or hum.Health<=0 then
+                                status.Text="Waiting for character"; status.TextColor3=C.dim
+                                nextNote.Text="Next: T"..tier.." - "..names[tier]
+                                return
+                            end
+                            root.CFrame=CFrame.new(groups[tier].stage)
+                            last=tier
+                            local following=nextTier(list,last)
+                            status.Text=runningText(); status.TextColor3=C.green
+                            currentNote.Text="Last destination: T"..tier.." - "..names[tier]
+                            nextNote.Text="Next: T"..following.." - "..names[following]
+                        end)
+                        if not ok then stopCycle("Cycle error: "..tostring(err)); break end
+                        if not npcCycleActive or revision~=token then break end
+                        local waitStarted=os.clock()
+                        while alive and npcCycleActive and revision==token do
+                            local remaining=interval-(os.clock()-waitStarted)
+                            if remaining<=0 then break end
+                            task.wait(math.min(remaining,0.05))
+                        end
+                    end
+                end)
+            end
+            setCycle=toggle(controls,"NPC Zone Cycle",false,function(on)
+                if on then startCycle() else stopCycle() end
+            end)
+            button(controls,"Detach NPC Zone Cycle",function() if browser then browser.detach("NPC Zone Cycle") end end,{LayoutOrder=5})
+            text(controls,"Route order: ascending tier, then repeat. Auto Train pauses while cycling.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34),LayoutOrder=6})
+            refreshRoute()
+        end
+        local manual=page("NPC Spawns","Teleport to NPC locations for manual farming.")
+        button(manual,"Back to NPC Farm",function() switch("NPC Farm") end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=0})
+        button(manual,"Detach NPC Spawns",function() if browser then browser.detach("NPC Spawns") end end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=1})
+        button(manual,"Open NPC Zone Cycle",function() switch("NPC Zone Cycle") end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=2})
+        for i,g in ipairs(groups) do
+            local groupIndex=i
+            if g.stage then
+                local label="Teleport to Tier "..i.." | "..api.format(g.hp)
+                button(manual,label,function()
+                    if npcCycleActive then stopCycle("Stopped for manual teleport") end
+                    if npcFarmActive then stop("NPC Stack paused for manual control") end
+                    local p=groups[groupIndex].stage
+                    teleport({name="NPC "..groupIndex.." staging",x=p.X,y=p.Y,z=p.Z})
+                end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=i+2})
+            end
+        end
+    end
+    local statsPage=page("Stats","Track gains during active fixation. Paused time and gains are excluded.")
+    local fix=section(statsPage,"Snapshot")
+    local elapsedLabel=text(fix,"Not started",14)
+    local readNote=text(fix,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
+    local precisionNote=text(fix,"Raw client data when available; UI fallback can be rounded. Source changes start a new segment.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,28)})
+    local buttons,bs=row(fix,3)
+    local statsTable=section(statsPage,"Stats Tracker")
+    local quickPage=page("Profile Stats","Current stats and gains from the same fixation session.")
+    local quickSec=section(quickPage,"Current / gained")
+    local quickTime=text(quickSec,"Not started",13,{TextColor3=C.dim,LayoutOrder=0})
+    local function statRow(parent,values,widths,order,color)
+        local line=row(parent,#widths)
+        line.LayoutOrder=order; line.Size=UDim2.fromOffset(PAGE_MIN_WIDTH-20,26)
+        local cells={}
+        for i,v in ipairs(values) do
+            cells[i]=text(line,v,12,{Size=UDim2.fromOffset(widths[i],26),LayoutOrder=i,TextColor3=color,TextTruncate=Enum.TextTruncate.AtEnd,AutoLocalize=false})
+        end
+        return cells
+    end
+    local widths={144,116,116,166}; local quickWidths={180,175,193}
+    statRow(statsTable,{"Stat","Before","Current","Change"},widths,1,C.dim)
+    statRow(quickSec,{"Stat","Current","Gained"},quickWidths,1,C.dim)
+    local cells,quickCells={},{}
+    local function fitName(label,stat,width)
+        if not stat.short then return end
+        local actual=label.AbsoluteSize.X
+        if actual<=0 then actual=width end
+        local measured=TextService:GetTextSize(stat.name,label.TextSize,label.Font,Vector2.new(10000,26)).X
+        label.Text=measured>actual-6 and stat.short or stat.name
+    end
+    local function bindName(label,stat,width)
+        if not stat.short then return end
+        fitName(label,stat,width)
+        connect(label:GetPropertyChangedSignal("AbsoluteSize"),function() fitName(label,stat,width) end)
+    end
+    for i,stat in ipairs(api.stats) do
+        cells[stat.key]=statRow(statsTable,{stat.name,none,none,none},widths,i+1,C.text)
+        quickCells[stat.key]=statRow(quickSec,{stat.name,none,none},quickWidths,i+1,C.text)
+        bindName(cells[stat.key][1],stat,widths[1]); bindName(quickCells[stat.key][1],stat,quickWidths[1])
+    end
+    local state="idle"
+    local baseline,segmentStart,totals,delta={},{},{},{}
+    local monitorSnapshot,segmentSource={},{}
+    local elapsed,started=0,0
+    local startButton,pauseButton,resetButton
+    local function capture()
+        snapshot=api.read() -- preserve original training/automation input
+        local data,available,found,rawCount=api.readMonitor(); monitorSnapshot=data
+        readNote.Text=found and (tostring(available).."/"..tostring(#api.stats).." stats readable | "..rawCount.." raw") or "Waiting for client data / game UI"
+        if found and (not data.KillsInnocent or not data.KillsVillain or not data.KillsHeroes) then
+            readNote.Text=readNote.Text.." | Kill categories unavailable in KilledTxt"
+        end
+        return available
+    end
+    local function updateDeltas()
+        if state~="running" then return end
+        for _,stat in ipairs(api.stats) do
+            local k=stat.key; local b=baseline[k]; local current=monitorSnapshot[k]
+            if stat.numeric and b and b.number~=nil and current and current.number~=nil then
+                local source=current.source or "UI"
+                if segmentStart[k]==nil or segmentSource[k]~=source then
+                    totals[k]=delta[k] or totals[k] or 0
+                    segmentStart[k]=current.number; segmentSource[k]=source
+                end
+                local d=api.finite((totals[k] or 0)+(current.number-segmentStart[k]))
+                if d~=nil then delta[k]=d end
+            end
+        end
+    end
+    -- Bounded active-time history. Paused wall time and gains are excluded.
+    local graph=section(statsPage,"Training history")
+    graph.LayoutOrder=10
+    local chartKeys={{"FS","FSTxt"},{"BT","BTTxt"},{"PP","PPTxt"},{"MS","MSTxt"},{"JF","JFTxt"},{"Shards","ShardAmount_Txt"}}
+    local selected=1; local range=600; local history={}; local lastSample=-math.huge; local lastDrawKey=nil
+    local graphButtons={}; local rangeButtons={}
+    local gr,gs=row(graph,#chartKeys)
+    local rr,rs=row(graph,3)
+    local graphSummary=text(graph,"Fixate to start recording",12,{TextColor3=C.dim})
+    local plot=create("Frame",graph,{Name="GainPlot",BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,210),ClipsDescendants=true}); corner(plot,6)
+    local canvas=create("Frame",plot,{BackgroundTransparency=1,Position=UDim2.fromOffset(72,12),Size=UDim2.new(1,-86,1,-36)})
+    local yLabels={}
+    for i=0,4 do
+        local y=i/4
+        create("Frame",canvas,{BackgroundColor3=C.border,BorderSizePixel=0,Position=UDim2.fromScale(0,y),Size=UDim2.new(1,0,0,1)})
+        yLabels[i+1]=text(plot,"—",10,{TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right,Position=UDim2.new(0,3,y,-1-36*y),Size=UDim2.fromOffset(65,20)})
+    end
+    local lines=create("Frame",canvas,{BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ClipsDescendants=true})
+    local xLeft=text(plot,"0:00",10,{TextColor3=C.dim,Position=UDim2.new(0,72,1,-22),Size=UDim2.fromOffset(90,20)})
+    local xRight=text(plot,"0:00",10,{TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right,Position=UDim2.new(1,-100,1,-22),Size=UDim2.fromOffset(86,20)})
+    local function activeSeconds() return elapsed+(state=="running" and math.max(0,time()-started) or 0) end
+    local function sample(force)
+        if state=="idle" then return end
+        local t=activeSeconds()
+        if not force and t-lastSample<5 then return end
+        local point={t=t,values={}}
+        for _,entry in ipairs(chartKeys) do local k=entry[2]; if delta[k]~=nil and monitorSnapshot[k] and monitorSnapshot[k].number~=nil then point.values[k]=delta[k] end end
+        if #history>0 and math.abs(history[#history].t-t)<0.01 then history[#history]=point else history[#history+1]=point end
+        lastSample=t; lastDrawKey=nil
+        while #history>721 or (#history>1 and t-history[1].t>3600) do table.remove(history,1) end
+    end
+    local function drawGraph()
+        local name,k=chartKeys[selected][1],chartKeys[selected][2]
+        local endT=state=="running" and math.max(0,lastSample) or activeSeconds()
+        local startT=math.max(0,endT-range); local span=math.max(1,endT-startT)
+        local drawKey=table.concat({tostring(selected),tostring(range),tostring(lastSample),tostring(state),tostring(canvas.AbsoluteSize),tostring(C.green)},":")
+        if lastDrawKey==drawKey then return end
+        lastDrawKey=drawKey; lines:ClearAllChildren()
+        local points={}; local lo,hi=math.huge,-math.huge
+        for _,p in ipairs(history) do
+            if p.t>=startT then
+                local v=p.values[k]; points[#points+1]={t=p.t,v=v}
+                if v~=nil then lo=math.min(lo,v); hi=math.max(hi,v) end
+            end
+        end
+        local gain=history[#history] and history[#history].values[k] or nil
+        local rate=gain~=nil and endT>0 and api.finite(gain/endT*60) or nil
+        graphSummary.Text=state=="idle" and "Fixate to start recording" or (name.." | Active gain: "..(gain~=nil and api.format(gain) or "—").." | /min: "..(rate~=nil and api.format(rate) or "—"))
+        xLeft.Text=api.time(startT); xRight.Text=api.time(endT)
+        if lo==math.huge then for _,l in ipairs(yLabels) do l.Text="—" end; return end
+        if hi==lo then local margin=math.max(1,math.abs(lo)*0.01); lo=lo-margin; hi=hi+margin end
+        if not api.finite(hi-lo) then for _,l in ipairs(yLabels) do l.Text="—" end; return end
+        for i,l in ipairs(yLabels) do l.Text=api.format(hi-(hi-lo)*(i-1)/4) end
+        local width,height=canvas.AbsoluteSize.X,canvas.AbsoluteSize.Y
+        if width<6 or height<6 then lastDrawKey=nil; return end
+        local stride=math.max(1,math.ceil(#points/120)); local prev=nil; local last=nil
+        local function addPoint(p)
+            if p.v==nil then prev=nil; return end
+            local x=(p.t-startT)/span*width; local y=(1-(p.v-lo)/(hi-lo))*height
+            if prev then
+                local dx,dy=x-prev.x,y-prev.y; local len=math.sqrt(dx*dx+dy*dy)
+                if len>0 then create("Frame",lines,{BackgroundColor3=C.green,BorderSizePixel=0,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset((x+prev.x)/2,(y+prev.y)/2),Size=UDim2.fromOffset(len,2),Rotation=math.deg(math.atan2(dy,dx))}) end
+            end
+            prev={x=x,y=y}; last=prev
+        end
+        for i,p in ipairs(points) do if p.v==nil then prev=nil elseif i==1 or i==#points or i%stride==0 then addPoint(p) end end
+        if last then local dot=create("Frame",lines,{BackgroundColor3=C.green,BorderSizePixel=0,AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset(math.clamp(last.x,3,width-3),math.clamp(last.y,3,height-3)),Size=UDim2.fromOffset(6,6)}); corner(dot,3) end
+    end
+    local function refreshChartChoices()
+        for i,b in ipairs(graphButtons) do b.TextColor3=i==selected and C.green or C.dim end
+        for i,b in ipairs(rangeButtons) do b.TextColor3=({600,1800,3600})[i]==range and C.green or C.dim end
+        drawGraph()
+    end
+    for i,entry in ipairs(chartKeys) do local idx=i; graphButtons[i]=button(gr,entry[1],function() selected=idx; refreshChartChoices() end,{Size=gs,LayoutOrder=i}) end
+    for i,seconds in ipairs({600,1800,3600}) do local value=seconds; rangeButtons[i]=button(rr,tostring(seconds/60).." min",function() range=value; refreshChartChoices() end,{Size=rs,LayoutOrder=i}) end
+    text(graph,"Cumulative gain during fixation. Samples every 5 seconds; up to 60 active minutes. Reset clears history.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,34)})
+    connect(canvas:GetPropertyChangedSignal("AbsoluteSize"),drawGraph)
+    refreshChartChoices()
+    local function render()
+        local seconds=elapsed+(state=="running" and (time()-started) or 0)
+        local label=state=="idle" and "Not started" or (state=="paused" and "Paused  |  " or "Running  |  ")..api.time(seconds)
+        elapsedLabel.Text=label; quickTime.Text=label
+        startButton.Text=state=="idle" and "Fixate" or (state=="paused" and "Resume" or "Running")
+        startButton.Interactable=state~="running"; pauseButton.Interactable=state=="running"; resetButton.Interactable=state~="idle"
+        for _,stat in ipairs(api.stats) do
+            local k=stat.key; local b=baseline[k]; local current=monitorSnapshot[k]; local d=delta[k]
+            local before=b and b.display or none
+            local live=current and current.display or none
+            local change=none; local color=C.dim
+            if d~=nil then
+                change="("..(d>0 and "+" or d<0 and "-" or "")..api.format(math.abs(d))..")"
+                color=d>0 and C.green or d<0 and C.accent or C.dim
+            end
+            cells[k][2].Text=before; cells[k][3].Text=live; cells[k][4].Text=change; cells[k][4].TextColor3=color
+            quickCells[k][2].Text=live; quickCells[k][3].Text=change; quickCells[k][3].TextColor3=color
+        end
+        if state=="running" then sample(false) end
+        if statsPage.Visible and gui.Enabled then drawGraph() end
+        renderAuto()
+    end
+    startButton=button(buttons,"Fixate",function()
+        if state=="running" then return end
+        capture()
+        local numericAvailable=false
+        for _,stat in ipairs(api.stats) do
+            local current=monitorSnapshot[stat.key]
+            if stat.numeric and current and current.number~=nil and (state=="idle" or (baseline[stat.key] and baseline[stat.key].number~=nil)) then numericAvailable=true; break end
+        end
+        if not numericAvailable then say("No readable numeric stats; cannot start fixation"); render(); return end
+        if state=="idle" then
+            baseline=monitorSnapshot; totals={}; delta={}; elapsed=0
+        end
+        segmentStart={}; segmentSource={}
+        for _,stat in ipairs(api.stats) do
+            local k=stat.key; local b=baseline[k]; local current=monitorSnapshot[k]
+            if stat.numeric and b and b.number~=nil and current and current.number~=nil then
+                segmentStart[k]=current.number; segmentSource[k]=current.source or "UI"
+                if delta[k]==nil then delta[k]=0 end
+            end
+        end
+        started=time(); state="running"; updateDeltas(); sample(true); render()
+    end,{Size=bs})
+    pauseButton=button(buttons,"Stop / Pause",function()
+        if state~="running" then return end
+        capture(); updateDeltas()
+        elapsed=elapsed+math.max(0,time()-started)
+        for k,d in pairs(delta) do totals[k]=d end
+        state="paused"; sample(true); render()
+    end,{Size=bs})
+    resetButton=button(buttons,"Reset",function()
+        state="idle"; baseline={}; segmentStart={}; segmentSource={}; totals={}; delta={}; elapsed=0; started=0; history={}; lastSample=-math.huge; drawGraph()
+        capture(); render()
+    end,{Size=bs})
+    local previous="Farm & Teleports"
+    connect(avatar.Activated,function() switch("Home") end)
+    local back=button(quickPage,"Back",function() switch(previous) end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=2})
+    capture(); render()
+    task.spawn(function()
+        while alive and gui.Parent do
+            task.wait(1)
+            if alive and gui.Parent then capture(); updateDeltas(); render() end
+        end
+    end)
+end
+buildProgress()
+end
+
+-- Hub uptime is independent of fixation, pause and window visibility.
+task.spawn(function()
+    while alive and gui.Parent do
+        uptimeLabel.Text="Up "..statAPI.time(time()-hubStarted)
+        task.wait(1)
+    end
+end)
+
+do
+    local console=page("Console","Hub event history (last 150 messages).")
+    local panel=section(console,"Event log")
+    button(panel,"Clear log",function()
+        table.clear(consoleLines); lastConsoleMessage=nil; consoleOutput.Text=""
+    end,{LayoutOrder=0})
+    consoleOutput=text(panel,table.concat(consoleLines,"\n"),12,{Name="ConsoleOutput",LayoutOrder=1,Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
+    local previousPage="Farm & Teleports"
+    consoleButton.Activated:Connect(function()
+        if activePage=="Console" then switch(previousPage) else previousPage=activePage or "Farm & Teleports"; switch("Console") end
+    end)
+end
+local credit=page("Credit","Original script credits")
+section(credit,"Owners")
+-- Combat controls for the authorized test environment. Uses the supplied ability protocol.
+do
+    local combat=page("Combat","Fixed-position Sphere Punch and zone-based Soul Attack.")
+    local sphere=section(combat,"Sphere Punch")
+    local chosenPosition=nil
+    local selecting=false
+    local sphereEnabled=false
+    local sphereRevision=0
+    local positionNote=text(sphere,"Position: not selected",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+    local sphereStatus=text(sphere,"Status: OFF",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
+    local chooseButton,setSphere
+    local function cancelSelection()
+        selecting=false; chooseButton.Text="Choose position"
+    end
+    local function stopSphere(message)
+        sphereEnabled=false; sphereRevision=sphereRevision+1
+        setSphere(false); sphereStatus.Text="Status: "..(message or "OFF")
+    end
+    chooseButton=button(sphere,"Choose position",function()
+        if selecting then cancelSelection(); say("Position selection cancelled"); return end
+        selecting=true; chooseButton.Text="Click in the world (Esc to cancel)"
+        say("Click a point in the 3D world")
+    end)
+    button(sphere,"Clear position",function()
+        cancelSelection(); chosenPosition=nil; positionNote.Text="Position: not selected"
+        stopSphere("Choose a position")
+    end)
+    local mouse=player:GetMouse()
+    connect(UIS.InputBegan,function(input,processed)
+        if not selecting then return end
+        if input.KeyCode==Enum.KeyCode.Escape then cancelSelection(); return end
+        if processed or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        if not mouse.Target then say("Choose a visible world surface"); return end
+        chosenPosition=mouse.Hit.Position; cancelSelection()
+        positionNote.Text=string.format("Position: %.1f, %.1f, %.1f",chosenPosition.X,chosenPosition.Y,chosenPosition.Z)
+        say("Sphere position selected")
+    end)
+    text(sphere,"Fixed world point | Cooldown: 1.5s",12,{TextColor3=C.dim})
+    setSphere=toggle(sphere,"Auto Sphere",false,function(on)
+        if not on then stopSphere(); return end
+        if not chosenPosition then stopSphere("Choose a position first"); return end
+        sphereRevision=sphereRevision+1; local revision=sphereRevision
+        sphereEnabled=true
+        task.spawn(function()
+            while alive and sphereEnabled and sphereRevision==revision do
+                local ok,err=pcall(function()
+                    if selecting then sphereStatus.Text="Status: selecting position"; return end
+                    if featureStates["Spam R"]=="ON" then
+                        sphereStatus.Text="Status: paused (other sphere mode active)"; return
+                    end
+                    if not rootOf(player) then sphereStatus.Text="Status: waiting for character"; return end
+                    remote({"Skill_SpherePunch",chosenPosition})
+                    sphereStatus.Text="Status: request sent"
+                end)
+                if not ok then stopSphere("Error"); say("Auto Sphere: "..tostring(err)); break end
+                task.wait(1.5)
+            end
+        end)
+    end)
+
+    local soul=section(combat,"Soul Attack")
+    local soulStatus=text(soul,"Status: OFF",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
+    text(soul,"Zone radius: 200 studs | Ability range: 250 studs",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
+    local centers={}
+    local lastRefresh=-math.huge
+    local function nearestCenter(position)
+        local now=time()
+        if now-lastRefresh>=1 then
+            centers={}; lastRefresh=now
+            local folder=workspace:FindFirstChild("MonsterSpawns")
+            if folder then
+                for _,obj in ipairs(folder:GetDescendants()) do
+                    if obj:IsA("BasePart") and obj.Name=="CenterPart" then centers[#centers+1]=obj end
+                end
+            end
+        end
+        local best,distance=nil,200
+        for _,center in ipairs(centers) do
+            if center.Parent then
+                local d=(center.Position-position).Magnitude
+                if d<=distance then best,distance=center,d end
+            end
+        end
+        return best
+    end
+    local soulEnabled=false
+    local soulRevision=0
+    local setSoul
+    local function stopSoul(message)
+        soulEnabled=false; soulRevision=soulRevision+1
+        setSoul(false); soulStatus.Text="Status: "..(message or "OFF")
+    end
+    local function processSoul()
+        local root=rootOf(player)
+        if not root then soulStatus.Text="Status: waiting for character"; return end
+        local center=nearestCenter(root.Position)
+        if not center then soulStatus.Text="Status: outside NPC zone"; return end
+        local folder=workspace:FindFirstChild("Monsters")
+        if not folder then soulStatus.Text="Status: Monsters unavailable"; return end
+        local hit=0
+        for _,mob in ipairs(folder:GetChildren()) do
+            if mob:IsA("Model") then
+                local hum=mob:FindFirstChildOfClass("Humanoid")
+                local torso=mob:FindFirstChild("UpperTorso") or mob:FindFirstChild("HumanoidRootPart") or mob:FindFirstChild("Torso")
+                if hum and hum.Health>0 and mob:GetAttribute("State")~="Dead" and torso and torso:IsA("BasePart")
+                    and (torso.Position-center.Position).Magnitude<=200 and (torso.Position-root.Position).Magnitude<=250 then
+                    remote({"Skill_SoulAttack_NPC",torso}); hit=hit+1
+                end
+            end
+        end
+        if hit>0 then remote({"Skill_SoulAttack_End"}) end
+        soulStatus.Text=string.format("Zone: %s | Targets requested: %d",center.Parent.Name,hit)
+    end
+    setSoul=toggle(soul,"PP AutoKill",false,function(on)
+        if not on then stopSoul(); return end
+        soulRevision=soulRevision+1; local revision=soulRevision
+        soulEnabled=true; lastRefresh=-math.huge
+        task.spawn(function()
+            while alive and soulEnabled and soulRevision==revision do
+                local ok,err=pcall(processSoul)
+                if not ok then stopSoul("Error"); say("PP AutoKill: "..tostring(err)); break end
+                task.wait(0.15)
+            end
+        end)
+    end)
+end
+
+-- Home dashboard: independent from manual Stats fixation.
+do
+    local home=page("Home","Your profile, session and active features.")
+    local top=section(home,"Player profile")
+    local profileRow=create("Frame",top,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,112),LayoutOrder=1})
+    local image=create("ImageLabel",profileRow,{BackgroundColor3=C.card,BorderSizePixel=0,Position=UDim2.fromOffset(5,5),Size=UDim2.fromOffset(98,98),Image=avatar.Image}); corner(image,49)
+    connect(avatar:GetPropertyChangedSignal("Image"),function() image.Image=avatar.Image end)
+    text(profileRow,player.Name.." - "..player.DisplayName,19,{Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(120,8),Size=UDim2.new(1,-125,0,34),TextTruncate=Enum.TextTruncate.AtEnd})
+    text(profileRow,"Clan: —",13,{TextColor3=C.dim,Position=UDim2.fromOffset(120,49),Size=UDim2.new(1,-125,0,23)})
+    text(profileRow,"Reputation class: —",13,{TextColor3=C.dim,Position=UDim2.fromOffset(120,76),Size=UDim2.new(1,-125,0,23)})
+    local columns=create("Frame",home,{BackgroundTransparency=1,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,365),LayoutOrder=2})
+    local left=create("Frame",columns,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(.46,-5,1,0)}); corner(left); stroke(left); pad(left,10); layout(left,7)
+    local right=create("Frame",columns,{BackgroundColor3=C.side,BorderSizePixel=0,Position=UDim2.new(.46,5,0,0),Size=UDim2.new(.54,-5,1,0)}); corner(right); stroke(right); pad(right,10); layout(right,4)
+    text(left,"Session stats",16,{Font=Enum.Font.GothamBold,LayoutOrder=0})
+    local stats={ {"FS","FSTxt",rgb(238,91,103)}, {"BT","BTTxt",rgb(74,176,117)}, {"MS","MSTxt",rgb(85,153,238)}, {"JF","JFTxt",rgb(235,152,57)}, {"PP","PPTxt",rgb(194,112,213)}, {"Shards","ShardAmount_Txt",rgb(80,204,218)} }
+    local rows={}
+    for i,stat in ipairs(stats) do
+        local line=create("Frame",left,{BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,43),LayoutOrder=i}); corner(line,5)
+        local nameWidth=stat[1]=="Shards" and 55 or 31
+        local name=text(line,stat[1],13,{TextColor3=stat[3],Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(7,0),Size=UDim2.fromOffset(nameWidth,43)}); name:SetAttribute("FixedTextColor",true)
+        rows[i]=text(line,"—",12,{Position=UDim2.fromOffset(nameWidth+9,0),Size=UDim2.new(1,-nameWidth-14,1,0),TextWrapped=true})
+    end
+    text(right,"Hub overview",16,{Font=Enum.Font.GothamBold,LayoutOrder=0})
+    local themeLabel=text(right,"Theme: —",12,{LayoutOrder=1})
+    local sessionLabel=text(right,"Session: —",12,{LayoutOrder=2})
+    local serverLabel=text(right,"Server age: —",12,{LayoutOrder=3})
+    local connectionLabel=text(right,"Connected: —",12,{LayoutOrder=4})
+    local lifeLabel=text(right,"Life observed: —",12,{LayoutOrder=5})
+    local featureTitle=text(right,"Active functions",13,{Font=Enum.Font.GothamBold,LayoutOrder=6})
+    local featureLabel=text(right,"None",12,{TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,105),LayoutOrder=7})
+    local baseline,homeSources={},{}
+    local function renderHome()
+        local snapshot=statAPI.readMonitor()
+        for i,stat in ipairs(stats) do
+            local entry=snapshot[stat[2]]
+            if entry and entry.number~=nil then
+                local source=entry.source or "UI"
+                if baseline[stat[2]]==nil or homeSources[stat[2]]~=source then baseline[stat[2]]=entry.number; homeSources[stat[2]]=source end
+                local d=entry.number-baseline[stat[2]]
+                rows[i].Text=entry.display.." ("..(d>=0 and "+" or "-")..statAPI.format(math.abs(d))..")"
+            else rows[i].Text="—" end
+        end
+        themeLabel.Text="Theme: "..appearanceName
+        sessionLabel.Text="Session: "..statAPI.time(time()-hubStarted)
+        -- Client DistributedGameTime is not proof of server uptime.
+        local screen=playerGui:FindFirstChild("ScreenGui")
+        local age=screen and screen:FindFirstChild("ServerAgeTxt")
+        serverLabel.Text=age and age:IsA("TextLabel") and age.Text or "Server age: unavailable"
+        connectionLabel.Text="Connected: "..statAPI.time(workspace.DistributedGameTime)
+        lifeLabel.Text="Life observed: "..statAPI.time((lifeEnded or time())-lifeStarted)
+        local names={}
+        for k,v in pairs(featureStates) do if v=="ON" then names[#names+1]=k end end
+        table.sort(names); featureLabel.Text=#names>0 and table.concat(names,", ") or "None"
+    end
+    renderHome()
+    task.spawn(function() while alive and gui.Parent do task.wait(1); if alive and gui.Parent then renderHome() end end end)
+end
+
+;(function()
+-- Read-only monitors. Never mutate game tables or send new gameplay requests.
+local dataModule,itemModule
+local function getData() return type(_G.ClientPlrData)=="table" and _G.ClientPlrData or nil end
+local function getTable(v) return type(v)=="table" and v or {} end
+local function amount(v) return type(v)=="number" and statAPI.finite(v) and statAPI.format(v) or "—" end
+local function getItem(id) return itemModule and getTable(itemModule.Items)[id] end
+local function pairLabel(parent,label)
+    local r=create("Frame",parent,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,25)})
+    text(r,label,12,{TextColor3=C.dim,Size=UDim2.new(.40,0,1,0),TextTruncate=Enum.TextTruncate.AtEnd})
+    return text(r,"—",12,{Position=UDim2.fromScale(.40,0),Size=UDim2.new(.60,0,1,0),TextXAlignment=Enum.TextXAlignment.Right,TextTruncate=Enum.TextTruncate.AtEnd})
+end
+local equip=page("Equipment","Equipped accessories, displayed bonuses and visible training weights.")
+local eq=section(equip,"Equipped accessories")
+local slots={"Wing","Aura","Helmet","Body","Shoulder","Hand","Leg"}; local eqRows={}
+for _,k in ipairs(slots) do eqRows[k]=pairLabel(eq,k) end
+local weights=section(equip,"Training weights (visual)")
+local fsVisual=pairLabel(weights,"FS dumbbell"); local btVisual=pairLabel(weights,"BT chain")
+text(weights,"Visual model presence does not identify the active tier or server multiplier.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,28)})
+local bonuses=section(equip,"Equipment + passive bonuses")
+local bonusKeys={{"Damage","Damage"},{"MaxHealth","Max HP"},{"HPRegen","HP Regen"},{"FistStrength","FS Gain"},{"BodyToughness","BT Gain"},{"PsychicPower","PP Gain"},{"MovementSpeed","MS Gain"},{"JumpForce","JF Gain"}}
+local bonusRows={}
+for _,v in ipairs(bonusKeys) do bonusRows[v[1]]=pairLabel(bonuses,v[2]) end
+text(bonuses,"Equipped | passive | total. Collection and set rewards may already be included in passive totals.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+local collection=page("Collections","Claimed collection rewards and armor set progress.")
+local col=section(collection,"Collection rewards")
+local collectionRows={}
+for _,v in ipairs(bonusKeys) do collectionRows[v[1]]=pairLabel(col,v[2]) end
+local armor=section(collection,"Armor index")
+local armorRows={}
+for i=1,10 do armorRows[i]=pairLabel(armor,"Set "..i) end
+local economy=page("Economy","Shard balance, currency and next multiplier upgrades. Read only.")
+local balance=section(economy,"Balances")
+local shards=pairLabel(balance,"Shards"); local tokens=pairLabel(balance,"Tokens"); local earned=pairLabel(balance,"Tokens earned")
+local upgrades=section(economy,"Next multipliers")
+local upgradesRows={}
+for _,k in ipairs({"FS","BT","PP","MS","JF"}) do upgradesRows[k]=pairLabel(upgrades,k) end
+local packs=section(economy,"Crafting prices")
+local packRows={}; for i=1,10 do packRows[i]=pairLabel(packs,"Pack "..i) end
+local guide=page("Training Guide","Zone number and required stat. Displayed configuration, not a guarantee of survival.")
+local guideRows={}
+for _,k in ipairs({"FS","BT","PP"}) do
+    local sec=section(guide,k..(k=="BT" and " zones (no chains)" or " zones")); guideRows[k]={}
+    local count=({FS=5,BT=8,PP=10})[k]
+    for i=1,count do guideRows[k][i]=pairLabel(sec,"Zone "..i) end
+end
+local guideFallback={BT={100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}}
+text(guide,"(ref) = supplied base-zone reference, not a verified survival requirement.",11,{TextColor3=C.dim,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,26),TextWrapped=true})
+local weightSec=section(guide,"FS weights")
+local fsRows={}; local fallbackReq={3e14,3e16,3e18,3e20,3e22,3e24,3e26}
+for i=1,7 do fsRows[i]=pairLabel(weightSec,"Weight "..i) end
+text(weightSec,"FS requirements are from client configuration when loaded, otherwise supplied reference. Chains unchanged.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+-- Pure recommendation logic: no character movement, equipment changes or remote calls.
+local function planTraining(d,c,chainChoice,fsChoice)
+    local function tbl(x) return type(x)=="table" and x or {} end
+    local function num(x) return type(x)=="number" and x==x and x>=0 and x<math.huge end
+    d,c=tbl(d),tbl(c)
+    local q=tbl(tbl(d.QuestData).MainQuest).No
+    local function meets(req,ignorePart)
+        if type(req)~="table" then return false end
+        for k,v in pairs(req) do
+            if not (ignorePart and k=="BeInPart") then
+                local n=k=="MainQuest" and q or d[k]
+                if not num(v) or not num(n) or n<v then return false end
+            end
+        end
+        return true
+    end
+    local out={}
+    local fsList,chains,areas=tbl(c.FS_Weight),tbl(c.BT_Weight),tbl(c.BT_Training)
+    out.fsLoaded=#fsList>0; out.btLoaded=#areas>0 and #chains>0
+    if num(d.FistStrength) and out.fsLoaded then
+        for i,w in ipairs(fsList) do
+            if type(w)=="table" and (fsChoice==nil or fsChoice==i) and meets(w.Req,true) then
+                out.fs={tier=i,req=w.Req.FistStrength or 0}
+            end
+        end
+    end
+    local base={100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}
+    if num(d.BodyToughness) and #areas>0 then
+        for i,a in ipairs(areas) do
+            if type(a)=="table" and type(a.Req)=="table" and a.Req.BeInPart~=nil then
+                local function consider(tier,w)
+                    local threshold,score
+                    if tier==0 then
+                        if not num(a.Give) or not num(base[i]) then return end
+                        threshold=base[i]*4
+                        if num(a.Damage) then threshold=math.max(threshold,a.Damage*2) end
+                        score=a.Give
+                    else
+                        if not num(w.AreaStartBT) or not num(w.GiveMulti) then return end
+                        if w.Req~=nil and not meets(w.Req,true) then return end
+                        threshold=w.AreaStartBT*2.65^(i-1)
+                        score=w.GiveMulti*2^(i-1)
+                    end
+                    if num(a.Req.BodyToughness) then threshold=math.max(threshold,a.Req.BodyToughness) end
+                    if not num(threshold) or not num(score) or not meets(a.Req,true) or d.BodyToughness<threshold then return end
+                    local best=out.bt
+                    if not best or score>best.score or (score==best.score and threshold<best.req) then
+                        out.bt={tier=tier,zone=i,req=threshold,score=score}
+                    end
+                end
+                if chainChoice==nil or chainChoice==0 then consider(0,{}) end
+                for t,w in ipairs(chains) do
+                    if type(w)=="table" and (chainChoice==nil or chainChoice==t) then consider(t,w) end
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- Adaptive recommendation panel in the existing Auto Train page.
+local plannerPanel=section(pages.Auto,"Weight & zone recommendations")
+plannerPanel.LayoutOrder=1
+local chainChoice,fsChoice=nil,nil
+local chainButton,fsButton
+local function tierText(v) return v==nil and "Auto" or (v==0 and "None" or tostring(v)) end
+local function cycle(v,n) if v==nil then return 0 elseif v<n then return v+1 else return nil end end
+local function maxTier(key) local t=getTable(dataModule and dataModule[key]); return #t end
+chainButton=button(plannerPanel,"Chains: Auto",function()
+    chainChoice=cycle(chainChoice,maxTier("BT_Weight")); chainButton.Text="Chains: "..tierText(chainChoice)
+end)
+fsButton=button(plannerPanel,"FS weight: Auto",function()
+    fsChoice=cycle(fsChoice,maxTier("FS_Weight")); fsButton.Text="FS weight: "..tierText(fsChoice)
+end)
+local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
+local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
+local planNote=text(plannerPanel,"Recommendations only. Equip through the game menu. Auto Train still supports BT without Chains.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local function renderWeightPlan(d)
+    local plan=planTraining(d,dataModule,chainChoice,fsChoice)
+    local b,f=plan.bt,plan.fs
+    planBT.Text=b and ("BT: Zone "..b.zone.." | "..amount(b.req).." BT | "..(b.tier==0 and "No chains" or "Chains "..b.tier).." | Guide x"..amount(b.score)) or (plan.btLoaded and "BT: no eligible combination" or "BT: waiting for training configuration")
+    if b and not plan.btLoaded then planBT.Text=planBT.Text.." (Chains data pending)" end
+    planFS.Text=fsChoice==0 and "FS: no weights selected" or (f and ("FS: Weight "..f.tier.." | "..amount(f.req).." FS") or (plan.fsLoaded and "FS: no eligible weight" or "FS: waiting for weight configuration"))
+end
+
+local function visual(ch,n) if not ch then return "Unknown" end; return ch:FindFirstChild(n) and "Present" or "Not present" end
+local function renderMonitors()
+    local d=getData(); renderWeightPlan(d); local equipped=getTable(d and d.Equipment); local items=getTable(d and d.Items); local passive=getTable(d and d.PassiveBonus)
+    local sum={}; local complete=d and type(d.Equipment)=="table" and type(d.Items)=="table" and itemModule~=nil
+    for _,slot in ipairs(slots) do
+        local id=equipped[slot]; local item=id and getItem(id)
+        eqRows[slot].Text=item and item.Name or (id and tostring(id) or (d and type(d.Equipment)=="table" and "None" or "—"))
+    end
+    if complete then for _,id in pairs(equipped) do
+        local item=getItem(id)
+        if not item or not items[id] then complete=false else
+            for k,v in pairs(getTable(item.Stat)) do if type(v)=="number" then sum[k]=(sum[k] or 0)+v end end
+        end
+    end end
+    for _,entry in ipairs(bonusKeys) do local k=entry[1]; local a,b=sum[k] or 0,passive[k] or 0
+        bonusRows[k].Text=complete and d and type(d.PassiveBonus)=="table" and type(b)=="number" and string.format("%+g%%  |  %+g%%  |  %+g%%",a,b,a+b) or "—"
+    end
+    fsVisual.Text=visual(player.Character,"SPTS_Dumbell_Weight"); btVisual.Text=visual(player.Character,"SPTS_BT_Weight")
+    local unlock=getTable(d and d.UnlocksLog); local log=getTable(unlock.ItemIndex); local colSum={}; local colReady=itemModule and type(unlock.ItemIndex)=="table"
+    if colReady then for id in pairs(log) do local item=getItem(id); if item then for k,v in pairs(getTable(item.CollectionBonus)) do if type(v)=="number" then colSum[k]=(colSum[k] or 0)+v end end end end end
+    for _,entry in ipairs(bonusKeys) do local k=entry[1]; collectionRows[k].Text=colReady and string.format("%+g%%",colSum[k] or 0) or "—" end
+    for i,l in ipairs(armorRows) do
+        local set=getTable(dataModule and dataModule.Set_INFO)[i]; local ids=set and getTable(set.SetItems)
+        if ids and #ids>0 and d and type(d.Items)=="table" then
+            local n=0; for _,id in ipairs(ids) do if items[id] then n=n+1 end end
+            local claimed=getTable(unlock.SetItemLog)[tostring(i)]
+            l.Text=claimed and ("Claimed | "..#ids.."/"..#ids) or (n.."/"..#ids)
+        else l.Text="—" end
+    end
+    local monitor=statAPI.readMonitor(); shards.Text=monitor.ShardAmount_Txt and monitor.ShardAmount_Txt.display or "—"
+    tokens.Text=amount(d and d.Token); earned.Text=amount(d and d.TokenEarned)
+    for k,l in pairs(upgradesRows) do l.Text="x"..amount(d and d["Next_"..k.."Multiplier_Multi"]).." | "..amount(d and d["Next_"..k.."Multiplier_Price"]).." tokens" end
+    for i,l in ipairs(packRows) do l.Text=amount(getTable(dataModule and dataModule.RollRNGPrice)[i]).." shards" end
+    local names={FS="FistStrength",BT="BodyToughness",PP="PsychicPower"}
+    for k,rows in pairs(guideRows) do
+        local list=getTable(dataModule and dataModule[k.."_Training"]); local index=0
+        for _,area in ipairs(list) do
+            local req=getTable(area.Req)
+            if req.BeInPart then
+                index=index+1; local l=rows[index]; if l then
+                    local threshold=req[names[k]]; if k=="BT" and type(area.Damage)=="number" then threshold=math.max(type(threshold)=="number" and threshold or 0,area.Damage*2) end
+                    l.Text=amount(threshold).." "..k..(type(req.MainQuest)=="number" and req.MainQuest>0 and (" | Q"..req.MainQuest) or "")
+                end
+            end
+        end
+        for i=index+1,#rows do
+            local ref=guideFallback[k] and guideFallback[k][i]
+            rows[i].Text=ref and (amount(ref).." "..k.." (ref)") or "—"
+        end
+    end
+    for i,l in ipairs(fsRows) do
+        local entry=getTable(dataModule and dataModule.FS_Weight)[i]; local req=getTable(entry and entry.Req)
+        l.Text=amount(req.FistStrength or fallbackReq[i]).." FS"..(type(req.MainQuest)=="number" and req.MainQuest>0 and (" | Q"..req.MainQuest) or "")..(entry and "" or " (ref)")
+    end
+end
+-- Only access the existing client modules once game initialization is visible.
+-- If not exposed in this environment, fall back to UI data or unknown.
+task.spawn(function()
+    local attempted=false
+    while alive and gui.Parent do
+        if not attempted and Rep:FindFirstChild("Modules") and getData() and type(getData().FistStrength)=="number" then
+            attempted=true
+            task.spawn(function()
+                local modules=Rep:FindFirstChild("Modules")
+                if not modules then return end
+                local function safeRequire(name) local m=modules:FindFirstChild(name); if m and m:IsA("ModuleScript") then local ok,v=pcall(require,m); if ok and type(v)=="table" then return v end end end
+                itemModule=safeRequire("ItemConfig"); dataModule=safeRequire("ClientDataStorage_Module")
+            end)
+        end
+        local ok,err=pcall(renderMonitors)
+        if not ok then warn("[Nacho monitor] "..tostring(err)) end
+        task.wait(3)
+    end
+end)
+end)()
+
+-- Browser-style window manager: UI only. Each page is moved, never cloned.
+browser=(function()
+    local B={}
+    local labels={['Farm & Teleports']='Locations',Auto='Auto Train',Misc='Utilities',['Profile Stats']='Profile',Credit='Credits'}
+    local function titleFor(n) return n:sub(1,10)=="__BlankTab" and "New tab" or labels[n] or n end
+    local tabBar=create('ScrollingFrame',main,{Name='BrowserTabs',Position=UDim2.fromOffset(10,43),Size=UDim2.new(1,-58,0,38),BackgroundColor3=C.side,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,ScrollBarImageColor3=C.border})
+    corner(tabBar,6)
+    create('UIListLayout',tabBar,{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)})
+    create('UIPadding',tabBar,{PaddingLeft=UDim.new(0,4),PaddingTop=UDim.new(0,3),PaddingRight=UDim.new(0,4)})
+    local tabs,order,windows={}, {}, {}
+    local blankCounter=0
+    local function isBlank(n) return n and n:sub(1,10)=="__BlankTab" end
+    local dragTab,dragWindow,resizeWindow
+    local windowSizes={}
+    local zOrder=30
+    local function bring(win) zOrder=zOrder+1; win.frame.ZIndex=zOrder end
+    local function clampWindow(win,x,y)
+        local v=viewport(); local sz=win.frame.Size
+        win.frame.Position=UDim2.fromOffset(math.clamp(x,0,math.max(0,v.X-sz.X.Offset)),math.clamp(y,0,math.max(0,v.Y-sz.Y.Offset)))
+    end
+    local function sizeWindow(win,w,h,limitAtPosition)
+        local v=viewport()
+        local x,y=win.frame.Position.X.Offset,win.frame.Position.Y.Offset
+        local minW,minH=math.min(320,v.X),math.min(220,v.Y)
+        local maxW=limitAtPosition and math.max(minW,v.X-x) or v.X
+        local maxH=limitAtPosition and math.max(minH,v.Y-y) or v.Y
+        w=math.floor(math.clamp(w,minW,maxW)+0.5)
+        h=math.floor(math.clamp(h,minH,maxH)+0.5)
+        win.fullSize=UDim2.fromOffset(w,h)
+        windowSizes[win.name]=win.fullSize
+        if not win.minimized then
+            win.frame.Size=win.fullSize
+            clampWindow(win,x,y)
+        end
+    end
+    local function fitPage(p)
+        local width=math.max(PAGE_MIN_WIDTH,math.min(960,p.AbsoluteSize.X-40))
+        p.CanvasSize=UDim2.fromOffset(math.max(width+30,p.AbsoluteSize.X-8),0)
+        for _,obj in ipairs(p:GetChildren()) do
+            if obj:IsA('GuiObject') then
+                local sz=obj.Size
+                if sz.X.Scale==0 and (sz.X.Offset>=PAGE_MIN_WIDTH or obj:GetAttribute('ResponsiveWidth')) then
+                    obj:SetAttribute('ResponsiveWidth',true)
+                    obj.Size=UDim2.new(0,width,sz.Y.Scale,sz.Y.Offset)
+                end
+            end
+        end
+    end
+    for n,p in pairs(pages) do
+        connect(p:GetPropertyChangedSignal('AbsoluteSize'),function() fitPage(p) end)
+        local navBtn=navButtons[n]
+        if navBtn then navBtn.Text=titleFor(n); navBtn.TextSize=12; navBtn.TextTruncate=Enum.TextTruncate.AtEnd end
+        -- Replace the visible heading, not the stable lookup key.
+        for _,child in ipairs(p:GetChildren()) do
+            if child:IsA('TextLabel') and child.LayoutOrder==-2 then child.Text=titleFor(n) end
+        end
+        fitPage(p)
+    end
+    local navGroups={
+        {'HOME',{'Home'}},
+        {'TRAINING',{'Farm & Teleports','Zone Editor','Return on Death','Auto','Training Actions','Training Guide'}},
+        {'NPC',{'NPC Farm','NPC Spawns','NPC Zone Cycle','Combat'}},
+        {'MONITOR',{'Stats','Profile Stats','Equipment','Collections','Economy','Players','ESP'}},
+        {'HUB',{'Misc','Settings','Configuration','Console','Credit'}}
+    }
+    local hiddenPages,hiddenGroups,groupHeadings,pageGroups={},{},{},{}
+    local function allowed(n)
+        return n=='Home' or n=='Settings' or isBlank(n) or (not hiddenPages[n] and not hiddenGroups[pageGroups[n]])
+    end
+    local rank=0
+    for _,group in ipairs(navGroups) do
+        rank=rank+1
+        groupHeadings[group[1]]=text(nav,group[1],10,{LayoutOrder=rank,TextColor3=C.dim,Font=Enum.Font.GothamBold,Size=UDim2.new(1,-4,0,21)})
+        for _,name in ipairs(group[2]) do
+            pageGroups[name]=group[1]
+            rank=rank+1
+            if navButtons[name] then navButtons[name].LayoutOrder=rank; navButtons[name].Size=UDim2.new(1,-4,0,30) end
+        end
+    end
+    local function redrawTabs()
+        for n,t in pairs(tabs) do
+            local selected=n==activePage and not windows[n]
+            t.frame.BackgroundColor3=selected and C.card or C.side
+            t.select.BackgroundColor3=t.frame.BackgroundColor3
+            t.select.TextColor3=selected and C.accent or C.dim
+            t.close.BackgroundColor3=t.frame.BackgroundColor3
+            if t.detach then t.detach.BackgroundColor3=t.frame.BackgroundColor3 end
+        end
+        for n,b in pairs(navButtons) do
+            b.BackgroundColor3=n==activePage and C.card or C.side
+            b.Text=(n==activePage and '• ' or windows[n] and '↗ ' or '')..titleFor(n)
+            b.TextColor3=(n==activePage or windows[n]) and C.accent or C.dim
+        end
+    end
+    local function selectDocked(name)
+        activePage=name
+        for n,p in pairs(pages) do if not windows[n] then p.Visible=n==name end end
+        redrawTabs()
+    end
+    local function fallback(except)
+        for i=#order,1,-1 do local n=order[i]; if n~=except and tabs[n] and not windows[n] and allowed(n) then selectDocked(n); return end end
+        if B.newTab then B.newTab() else selectDocked(nil) end
+    end
+    local function removeTab(name)
+        local t=tabs[name]; if not t then return end
+        t.frame:Destroy(); tabs[name]=nil
+        for i,n in ipairs(order) do if n==name then table.remove(order,i); break end end
+        for i,n in ipairs(order) do tabs[n].frame.LayoutOrder=i end
+    end
+    local function ensureTab(name)
+        if tabs[name] then return end
+        local width=math.clamp(70+#titleFor(name)*6,120,188)
+        local frame=create('Frame',tabBar,{BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.fromOffset(width,30),LayoutOrder=#order+1}); corner(frame,5)
+        local sel=button(frame,titleFor(name),nil,{Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,-48,1,0),TextSize=11,TextTruncate=Enum.TextTruncate.AtEnd})
+        local out=button(frame,'↗',function() B.detach(name) end,{Position=UDim2.new(1,-47,0,0),Size=UDim2.fromOffset(23,30),TextSize=13})
+        local close=button(frame,'×',function() B.close(name) end,{Position=UDim2.new(1,-23,0,0),Size=UDim2.fromOffset(23,30),TextSize=15})
+        tabs[name]={frame=frame,select=sel,close=close,detach=out}; table.insert(order,name)
+        connect(sel.InputBegan,function(input)
+            if input.UserInputType==Enum.UserInputType.MouseButton1 then dragTab={name=name,start=pointer(input)} end
+        end)
+        connect(sel.Activated,function(input)
+            if input and input.UserInputType~=Enum.UserInputType.MouseButton1 and tabs[name] then B.open(name,true) end
+        end)
+    end
+    function B.open(name,keepCurrent)
+        if not pages[name] or not allowed(name) then return end
+        if windows[name] then
+            local win=windows[name]; B.restore(name); bring(win); return
+        end
+        if not keepCurrent and not tabs[name] and activePage and tabs[activePage] then
+            local previous=activePage
+            local position=table.find(order,previous)
+            removeTab(previous)
+            if isBlank(previous) then pages[previous]:Destroy(); pages[previous]=nil end
+            ensureTab(name)
+            if position then
+                table.remove(order,#order); table.insert(order,position,name)
+                for i,n in ipairs(order) do tabs[n].frame.LayoutOrder=i end
+            end
+        else ensureTab(name) end
+        selectDocked(name)
+        task.defer(function() if tabs[name] and tabBar.Parent then
+            local t=tabs[name].frame; local x=t.AbsolutePosition.X-tabBar.AbsolutePosition.X+tabBar.CanvasPosition.X
+            if x<tabBar.CanvasPosition.X then tabBar.CanvasPosition=Vector2.new(math.max(0,x),0)
+            elseif x+t.AbsoluteSize.X>tabBar.CanvasPosition.X+tabBar.AbsoluteSize.X then tabBar.CanvasPosition=Vector2.new(math.max(0,x+t.AbsoluteSize.X-tabBar.AbsoluteSize.X+4),0) end
+        end end)
+    end
+    function B.restore(name)
+        local win=windows[name]; if not win then return end
+        if win.minimized then
+            win.minimized=false; win.body.Visible=true; win.resizeGrip.Visible=true; win.title.Text=titleFor(name); win.min.Text='−'
+            sizeWindow(win,win.fullSize.X.Offset,win.fullSize.Y.Offset,false)
+        end
+        win.frame.Visible=true
+    end
+    function B.dock(name)
+        local win=windows[name]; if not win then return end
+        local p=pages[name]; p.Parent=content; p.Position=UDim2.fromOffset(0,0); p.Size=UDim2.new(1,0,1,-58); p.Visible=false
+        windows[name]=nil; win.frame:Destroy()
+        minimized=false; main.Visible=true; mini.Visible=false
+        B.open(name,true)
+    end
+    function B.close(name)
+        if not pages[name] then return end
+        local win=windows[name]
+        if win then
+            local p=pages[name]; p.Parent=content; p.Position=UDim2.fromOffset(0,0); p.Size=UDim2.new(1,0,1,-58); p.Visible=false
+            windows[name]=nil; win.frame:Destroy()
+        else pages[name].Visible=false end
+        removeTab(name)
+        if isBlank(name) then pages[name]:Destroy(); pages[name]=nil end
+        if activePage==name then fallback(name) else redrawTabs() end
+    end
+    function B.detach(name,pos)
+        if not pages[name] or not allowed(name) then return end
+        if windows[name] then B.restore(name); bring(windows[name]); return end
+        local v=viewport(); local saved=windowSizes[name]; local ww=math.clamp(saved and saved.X.Offset or 660,math.min(320,v.X),v.X); local hh=math.clamp(saved and saved.Y.Offset or 560,math.min(220,v.Y),v.Y)
+        local frame=create('Frame',gui,{Name='Floating_'..name,BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(ww,hh),Active=true,ClipsDescendants=true}); corner(frame,8); stroke(frame)
+        local bar=create('Frame',frame,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,0,0,38),Active=true}); corner(bar,6)
+        local title=text(bar,titleFor(name),13,{Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-106,1,0),Active=true,TextTruncate=Enum.TextTruncate.AtEnd})
+        -- Reserve a footer for resizing; the scrolling page never overlaps it.
+        local holder=create('Frame',frame,{BackgroundTransparency=1,Position=UDim2.fromOffset(0,38),Size=UDim2.new(1,0,1,-56),ClipsDescendants=true})
+        local grip=create('Frame',frame,{Name='DetachedResizeGrip',BackgroundColor3=C.border,BackgroundTransparency=.25,BorderSizePixel=0,Position=UDim2.new(1,-18,1,-18),Size=UDim2.fromOffset(18,18),Active=true,ZIndex=5})
+        text(grip,'◢',12,{Size=UDim2.fromScale(1,1),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Center,ZIndex=6})
+        local win={name=name,frame=frame,body=holder,title=title,fullSize=frame.Size,minimized=false,resizeGrip=grip}; windows[name]=win
+        windowSizes[name]=frame.Size
+        connect(grip.InputBegan,function(input)
+            if input.UserInputType~=Enum.UserInputType.MouseButton1 or win.minimized then return end
+            bring(win); dragTab=nil; dragWindow=nil
+            resizeWindow={name=name,win=win,start=pointer(input),w=frame.Size.X.Offset,h=frame.Size.Y.Offset}
+        end)
+        connect(grip.MouseEnter,function() grip.BackgroundColor3=C.accent end)
+        connect(grip.MouseLeave,function() grip.BackgroundColor3=C.border end)
+        win.min=button(bar,'−',function()
+            if win.minimized then B.restore(name); return end
+            win.fullSize=frame.Size; windowSizes[name]=win.fullSize; win.minimized=true; holder.Visible=false; grip.Visible=false; frame.Size=UDim2.fromOffset(math.min(230,viewport().X),38); win.min.Text='+'; clampWindow(win,frame.Position.X.Offset,frame.Position.Y.Offset)
+        end,{Position=UDim2.new(1,-96,0,5),Size=UDim2.fromOffset(28,28),TextSize=17})
+        button(bar,'↙',function() B.dock(name) end,{Position=UDim2.new(1,-64,0,5),Size=UDim2.fromOffset(28,28),TextSize=16})
+        button(bar,'×',function() B.close(name) end,{Position=UDim2.new(1,-32,0,5),Size=UDim2.fromOffset(28,28),TextSize=17})
+        local p=pages[name]; p.Parent=holder; p.Position=UDim2.fromOffset(0,0); p.Size=UDim2.fromScale(1,1); p.Visible=true
+        removeTab(name); if activePage==name then fallback(name) else redrawTabs() end
+        bring(win); local pt=pos or Vector2.new(main.AbsolutePosition.X+180,main.AbsolutePosition.Y+65)
+        clampWindow(win,pt.X,pt.Y)
+        local function startMove(input)
+            if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+            bring(win); resizeWindow=nil; dragWindow={name=name,win=win,start=pointer(input),origin=frame.AbsolutePosition,moved=false}
+        end
+        connect(title.InputBegan,startMove)
+        connect(frame.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then bring(win) end end)
+    end
+    connect(UIS.InputChanged,function(input)
+        if input.UserInputType~=Enum.UserInputType.MouseMovement then return end
+        local pos=pointer(input)
+        if resizeWindow then
+            local d=resizeWindow
+            if windows[d.name]~=d.win or d.win.minimized or not gui.Enabled then resizeWindow=nil; return end
+            local delta=pos-d.start
+            sizeWindow(d.win,d.w+delta.X,d.h+delta.Y,true)
+            return
+        end
+        if dragTab then
+            local d=dragTab; local a=tabBar.AbsolutePosition; local b=tabBar.AbsoluteSize
+            if (pos-d.start).Magnitude>15 and (pos.Y<a.Y-12 or pos.Y>a.Y+b.Y+12 or pos.X<a.X-12 or pos.X>a.X+b.X+12) then
+                dragTab=nil; B.detach(d.name,Vector2.new(pos.X-80,pos.Y-16))
+                local win=windows[d.name]; if win then dragWindow={name=d.name,win=win,start=pos,origin=win.frame.AbsolutePosition,moved=true} end
+            end
+        end
+        if dragWindow then
+            local d=dragWindow; if windows[d.name]~=d.win then dragWindow=nil; return end
+            local delta=pos-d.start; if delta.Magnitude>5 then d.moved=true end
+            if d.moved then clampWindow(d.win,d.origin.X+delta.X,d.origin.Y+delta.Y) end
+        end
+    end)
+    connect(UIS.InputEnded,function(input)
+        if input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
+        if resizeWindow then resizeWindow=nil; return end
+        local pos=pointer(input)
+        if dragTab then local d=dragTab; dragTab=nil; if (pos-d.start).Magnitude<12 then B.open(d.name,true) end end
+        if dragWindow then
+            local d=dragWindow; dragWindow=nil
+            if windows[d.name]~=d.win then return end
+            local a,b=tabBar.AbsolutePosition,tabBar.AbsoluteSize
+            if d.moved and main.Visible and pos.X>=a.X and pos.X<=a.X+b.X and pos.Y>=a.Y and pos.Y<=a.Y+b.Y then B.dock(d.name)
+            elseif not d.moved and d.win.minimized then B.restore(d.name) end
+        end
+    end)
+    connect(UIS.WindowFocusReleased,function() dragTab=nil; dragWindow=nil; resizeWindow=nil end)
+    connect(gui:GetPropertyChangedSignal('Enabled'),function() if not gui.Enabled then resizeWindow=nil end end)
+    function B.newTab()
+        blankCounter=blankCounter+1
+        local name="__BlankTab"..blankCounter
+        local p=create('ScrollingFrame',content,{Name=name,BackgroundTransparency=1,BorderSizePixel=0,Position=UDim2.fromOffset(0,0),Size=UDim2.new(1,0,1,-58),CanvasSize=UDim2.fromOffset(0,0),Visible=false})
+        pages[name]=p
+        text(p,'New tab',22,{Position=UDim2.fromOffset(16,12),Size=UDim2.new(1,-32,0,36),Font=Enum.Font.GothamBold})
+        text(p,'Select a category from the sidebar.',13,{Position=UDim2.fromOffset(16,53),Size=UDim2.new(1,-32,0,24),TextColor3=C.dim})
+        B.open(name,true)
+    end
+    button(main,'+',B.newTab,{Position=UDim2.new(1,-42,0,46),Size=UDim2.fromOffset(32,30),TextSize=20})
+    -- Appearance. Separate mode and palette, neutral dark by default.
+    local palettes={
+        {'Neutral',rgb(125,128,137)}, {'Blue',rgb(62,113,192)}, {'Gray',rgb(120,126,135)},
+        {'Slate',rgb(77,101,143)}, {'Teal',rgb(35,139,137)}, {'Green',rgb(79,139,65)},
+        {'Sage',rgb(116,141,111)}, {'Orange',rgb(199,115,45)}, {'Brown',rgb(153,114,91)}, {'Rose',rgb(196,96,123)}
+    }
+    local mode,index='Dark',1
+    local appearance=section(pages.Settings,'Appearance')
+    appearance.LayoutOrder=0
+    for _,child in ipairs(pages.Settings:GetChildren()) do
+        if child:IsA('Frame') and child~=appearance then child.LayoutOrder=1 end
+    end
+    text(appearance,'Mode and accent palette are independent.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,28)})
+    local modeRow,modeSize=row(appearance,2)
+    local modeButtons,paletteButtons={},{}
+    local function recolor()
+        appearanceName=mode.." / "..palettes[index][1]
+        local base=mode=='Dark' and rgb(17,17,19) or rgb(248,249,251)
+        local side=mode=='Dark' and rgb(23,23,26) or rgb(237,239,243)
+        local card=mode=='Dark' and rgb(30,30,34) or rgb(255,255,255)
+        local border=mode=='Dark' and rgb(49,49,55) or rgb(208,212,220)
+        local tint=palettes[index][2]
+        local nextC={bg=base,side=side,card=card,border=border,text=mode=='Dark' and rgb(239,239,242) or rgb(29,31,37),dim=mode=='Dark' and rgb(156,156,166) or rgb(92,96,108),accent=mode=='Dark' and rgb(215,218,225) or rgb(65,70,82),green=mode=='Dark' and rgb(100,207,153) or rgb(24,125,76)}
+        if index~=1 then
+            nextC.bg=base:Lerp(tint,mode=='Dark' and .12 or .065)
+            nextC.side=side:Lerp(tint,mode=='Dark' and .22 or .13)
+            nextC.card=card:Lerp(tint,mode=='Dark' and .16 or .05)
+            nextC.border=border:Lerp(tint,.28)
+            nextC.accent=tint:Lerp(mode=='Dark' and rgb(255,255,255) or rgb(0,0,0),mode=='Dark' and .38 or .28)
+        end
+        local old={}; for k,v in pairs(C) do old[k]=v end
+        local function map(value) for k,v in pairs(old) do if value==v then return nextC[k] end end; return value end
+        for _,obj in ipairs(gui:GetDescendants()) do
+            if not obj:IsDescendantOf(miniArt) and not obj:GetAttribute('PaletteSwatch') then
+                if obj:IsA('GuiObject') then obj.BackgroundColor3=map(obj.BackgroundColor3) end
+                if obj:IsA('TextLabel') or obj:IsA('TextButton') or obj:IsA('TextBox') then
+                    if not obj:GetAttribute('FixedTextColor') then obj.TextColor3=map(obj.TextColor3) end
+                    if obj:IsA('TextBox') then obj.PlaceholderColor3=map(obj.PlaceholderColor3) end
+                end
+                if obj:IsA('UIStroke') then obj.Color=map(obj.Color) end
+                if obj:IsA('ScrollingFrame') then obj.ScrollBarImageColor3=map(obj.ScrollBarImageColor3) end
+            end
+        end
+        for k,v in pairs(nextC) do C[k]=v end
+        for name,b in pairs(modeButtons) do b.BackgroundColor3=name==mode and C.border or C.card; b.TextColor3=name==mode and C.accent or C.dim end
+        for i,b in ipairs(paletteButtons) do b.Text=(i==index and '✓ ' or '')..palettes[i][1]; b.TextColor3=i==index and C.accent or C.text; b.BackgroundColor3=i==index and C.border or C.card end
+        redrawTabs(); fitPage(pages.Settings)
+    end
+    for i,name in ipairs({'Dark','Light'}) do modeButtons[name]=button(modeRow,name,function() mode=name; recolor() end,{Size=modeSize,LayoutOrder=i}) end
+    text(appearance,'Color theme',13,{Font=Enum.Font.GothamBold})
+    for first=1,#palettes,2 do
+        local line,sz=row(appearance,2)
+        for i=first,math.min(first+1,#palettes) do
+            local b=button(line,palettes[i][1],function() index=i; recolor() end,{Size=sz,LayoutOrder=i,TextXAlignment=Enum.TextXAlignment.Left})
+            create('UIPadding',b,{PaddingLeft=UDim.new(0,34)})
+            local swatch=create('Frame',b,{BackgroundColor3=palettes[i][2],BorderSizePixel=0,Size=UDim2.fromOffset(18,18),Position=UDim2.fromOffset(-25,8)}); swatch:SetAttribute('PaletteSwatch',true); corner(swatch,9)
+            paletteButtons[i]=b
+        end
+    end
+    -- UI-only settings persist through normal config file APIs when available.
+    local appearancePath='NachoHub_Appearance.json'
+    local function saveAppearance()
+        if type(writefile)=='function' then local ok=pcall(writefile,appearancePath,Http:JSONEncode({mode=mode,palette=index})); say(ok and 'Appearance saved' or 'Appearance save failed')
+        else say('Appearance save unavailable on this client') end
+    end
+    button(appearance,'Save appearance',saveAppearance)
+    button(appearance,'Reset appearance',function() mode='Dark'; index=1; recolor() end)
+    if type(readfile)=='function' then
+        local ok,data=pcall(function() return Http:JSONDecode(readfile(appearancePath)) end)
+        if ok and type(data)=='table' then
+            if data.mode=='Dark' or data.mode=='Light' then mode=data.mode end
+            if type(data.palette)=='number' and palettes[data.palette] then index=data.palette end
+        end
+    end
+    recolor()
+
+    -- UI visibility and session layout settings. No gameplay states are auto-enabled.
+    do
+        local path='NachoHub_UI_'..tostring(game.PlaceId)..'_'..tostring(player.UserId)..'.json'
+        local visibility='Icon'
+        local key=Enum.KeyCode.F8
+        local capturing=false
+        local autoSave=true
+        local lastSaved=nil
+        local stored=nil
+        local memoryKey="NachoHubUIConfig_"..tostring(game.PlaceId).."_"..tostring(player.UserId)
+        local function validKey(name)
+            if type(name)~='string' or name=='Unknown' or name=='Escape' then return nil end
+            local ok,item=pcall(function() return Enum.KeyCode[name] end)
+            if ok and item and item.EnumType==Enum.KeyCode then
+                if name:match('^Button') or name:match('^Thumbstick') or name:match('^DPad') then return nil end
+                return item
+            end
+        end
+        local memoryRaw=playerGui:GetAttribute(memoryKey)
+        local function decodeUI(raw) local ok,v=pcall(function() return Http:JSONDecode(raw) end); return ok and type(v)=='table' and v or nil end
+        if type(memoryRaw)=='string' then stored=decodeUI(memoryRaw) end
+        if not stored and type(readfile)=='function' then
+            local ok,raw=pcall(readfile,path); if ok then stored=decodeUI(raw) end
+        end
+        if stored then
+            local data=stored; local savedKey=validKey(data.key)
+            if savedKey then key=savedKey; if data.visibility=='Keybind' then visibility='Keybind' end end
+            if data.autoSave==false then autoSave=false end
+            if data.mode=='Dark' or data.mode=='Light' then mode=data.mode end
+            if type(data.palette)=='number' and palettes[data.palette] then index=data.palette end
+        end
+        if stored then
+            if type(stored.hiddenPages)=='table' then for n,v in pairs(stored.hiddenPages) do if pages[n] and n~='Home' and n~='Settings' and v==true then hiddenPages[n]=true end end end
+            if type(stored.hiddenGroups)=='table' then for n,v in pairs(stored.hiddenGroups) do if groupHeadings[n] and n~='HOME' and v==true then hiddenGroups[n]=true end end end
+        end
+        local panel=section(pages.Settings,'Hub visibility')
+        panel.LayoutOrder=2
+        text(panel,'Choose a small launcher or hide all hub windows with a keyboard shortcut.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+        local r,sz=row(panel,2)
+        local iconBtn,keyBtn,bindBtn,saveToggle
+        local function refreshVisibility()
+            main:SetAttribute('KeybindVisibility',visibility=='Keybind')
+            iconBtn.BackgroundColor3=visibility=='Icon' and C.border or C.card
+            keyBtn.BackgroundColor3=visibility=='Keybind' and C.border or C.card
+            iconBtn.TextColor3=visibility=='Icon' and C.accent or C.dim
+            keyBtn.TextColor3=visibility=='Keybind' and C.accent or C.dim
+            bindBtn.Text=capturing and 'Press a key (Esc cancels)' or 'Toggle key: '..key.Name
+            bindBtn.TextColor3=capturing and C.accent or C.text
+        end
+        local function snapshot()
+            local list={}
+            for _,name in ipairs(order) do if tabs[name] and not isBlank(name) then list[#list+1]=name end end
+            local floating={}
+            for name,win in pairs(windows) do
+                if not isBlank(name) then
+                    floating[#floating+1]={name=name,x=win.frame.Position.X.Offset,y=win.frame.Position.Y.Offset,w=win.fullSize.X.Offset,h=win.fullSize.Y.Offset,minimized=win.minimized}
+                end
+            end
+            table.sort(floating,function(a,b) return a.name<b.name end)
+            local size=maximized and normalSize or main.Size
+            local pos=maximized and normalPos or main.Position
+            return {version=1,visibility=visibility,key=key.Name,autoSave=autoSave,mode=mode,palette=index,
+                tabs=list,active=activePage,windows=floating,hiddenPages=hiddenPages,hiddenGroups=hiddenGroups,geometry={x=pos.X.Offset,y=pos.Y.Offset,w=size.X.Offset,h=size.Y.Offset,maximized=maximized},
+                launcher=miniPosition and {x=miniPosition.X,y=miniPosition.Y} or nil}
+        end
+        local saveStatus
+        local function saveUI(manual)
+            local ok,raw=pcall(function() return Http:JSONEncode(snapshot()) end)
+            if not ok then if manual then say('UI configuration encoding failed') end; return end
+            if raw==lastSaved and not manual then return end
+            local inSession=pcall(function() playerGui:SetAttribute(memoryKey,raw) end)
+            local saved=type(writefile)=='function' and pcall(writefile,path,raw) or false
+            if saved or inSession then lastSaved=raw end
+            local message=saved and 'Saved to file' or inSession and 'Saved for this client session only; file unavailable' or 'UI configuration save failed'
+            if saveStatus then saveStatus.Text=message end
+            if manual then say(message) end
+        end
+        -- Hidden pages are closed, not destroyed; running legacy functions are not altered.
+        local catPanel=section(pages.Settings,'Categories & pages'); catPanel.LayoutOrder=4
+        text(catPanel,'Hide pages or groups; saved immediately. Home and Settings stay accessible. Hiding a page does not stop its active functions.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
+        saveStatus=text(catPanel,'Settings will be saved on change.',11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,26)})
+        local groupToggles,pageToggles={},{}
+        local function updateCategories()
+            for n,b in pairs(navButtons) do
+                b.Visible=allowed(n)
+                if not b.Visible and (tabs[n] or windows[n]) then B.close(n) end
+            end
+            for _,g in ipairs(navGroups) do
+                local any=false; for _,n in ipairs(g[2]) do if allowed(n) then any=true; break end end
+                groupHeadings[g[1]].Visible=any
+            end
+            for n,b in pairs(groupToggles) do b.Text=n..(hiddenGroups[n] and ' [HIDDEN]' or ' [VISIBLE]'); b.TextColor3=hiddenGroups[n] and C.dim or C.green end
+            for n,b in pairs(pageToggles) do
+                b.Text=titleFor(n)..(hiddenPages[n] and ' [HIDDEN]' or hiddenGroups[pageGroups[n]] and ' [GROUP HIDDEN]' or ' [VISIBLE]')
+                b.TextColor3=allowed(n) and C.green or C.dim
+            end
+        end
+        for _,g in ipairs(navGroups) do
+            local groupName=g[1]
+            if groupName~='HOME' then groupToggles[groupName]=button(catPanel,groupName,function() hiddenGroups[groupName]=not hiddenGroups[groupName] or nil; updateCategories(); saveUI(false) end) end
+            for _,n in ipairs(g[2]) do
+                local name=n
+                if name~='Home' and name~='Settings' then pageToggles[name]=button(catPanel,titleFor(name),function() hiddenPages[name]=not hiddenPages[name] or nil; updateCategories(); saveUI(false) end,{TextSize=12}) end
+            end
+        end
+        button(catPanel,'Show all categories & pages',function() table.clear(hiddenPages); table.clear(hiddenGroups); updateCategories(); saveUI(false) end)
+        updateCategories()
+        local function chooseVisibility(v)
+            visibility=v; capturing=false; refreshVisibility()
+            if autoSave then saveUI(false) end
+        end
+        iconBtn=button(r,'Small icon',function() chooseVisibility('Icon') end,{Size=sz})
+        keyBtn=button(r,'Keybind',function() chooseVisibility('Keybind') end,{Size=sz})
+        bindBtn=button(panel,'',function() capturing=not capturing; refreshVisibility() end)
+        text(panel,'Keybind mode hides every hub window. The same key restores them. Game chat and text fields take priority.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
+        button(panel,'Reset toggle key (F8)',function() capturing=false; key=Enum.KeyCode.F8; refreshVisibility(); if autoSave then saveUI(false) end end)
+        button(panel,'Unload hub completely',function() if autoSave then saveUI(false) end; gui:Destroy() end)
+        local session=section(pages.Settings,'Session & Configuration')
+        session.LayoutOrder=3
+        text(session,'Restores appearance, tabs and window layout. Automation is not automatically resumed. Hub starts visible.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,40)})
+        saveToggle=button(session,'',function()
+            autoSave=not autoSave; saveToggle.Text='Auto save UI  ['..(autoSave and 'ON' or 'OFF')..']'; saveUI(true)
+        end)
+        saveToggle.Text='Auto save UI  ['..(autoSave and 'ON' or 'OFF')..']'
+        button(session,'Save UI configuration now',function() saveUI(true) end)
+        connect(UIS.InputBegan,function(input,processed)
+            if input.UserInputType~=Enum.UserInputType.Keyboard then return end
+            if capturing then
+                if input.KeyCode==Enum.KeyCode.Escape then capturing=false; refreshVisibility(); return end
+                if processed or UIS:GetFocusedTextBox() then return end
+                local chosen=validKey(input.KeyCode.Name)
+                if chosen then key=chosen; capturing=false; refreshVisibility(); if autoSave then saveUI(false) end end
+                return
+            end
+            if processed or UIS:GetFocusedTextBox() or visibility~='Keybind' or input.KeyCode~=key then return end
+            if gui.Enabled then gui.Enabled=false
+            else
+                if minimized then minimized=false; mini.Visible=false; main.Visible=true end
+                gui.Enabled=true
+            end
+        end)
+        connect(UIS.WindowFocusReleased,function() if capturing then capturing=false; refreshVisibility() end end)
+        connect(gui:GetPropertyChangedSignal('Enabled'),function()
+            if not gui.Enabled and capturing then capturing=false; refreshVisibility() end
+            if not gui.Enabled and autoSave then saveUI(false) end
+        end)
+        refreshVisibility(); recolor(); fitPage(pages.Settings)
+        function B.restoreLayout()
+            local data=stored
+            if not data then return end
+            local function number(v) return type(v)=='number' and v==v and math.abs(v)<100000 end
+            local g=data.geometry
+            if type(g)=='table' and number(g.x) and number(g.y) and number(g.w) and number(g.h) then
+                apply(g.x,g.y,g.w,g.h)
+                if g.maximized==true then normalSize,normalPos=main.Size,main.Position; maximized=true; local v=viewport(); apply(0,0,v.X,v.Y) end
+            end
+            local l=data.launcher
+            if type(l)=='table' and number(l.x) and number(l.y) then placeMini(l.x,l.y) end
+            if type(data.tabs)=='table' then
+                local seen={}
+                for _,name in ipairs(data.tabs) do
+                    if type(name)=='string' and pages[name] and allowed(name) and not seen[name] then seen[name]=true; ensureTab(name) end
+                end
+                if not seen.Home and next(seen) then removeTab('Home') end
+            end
+            if type(data.windows)=='table' then
+                for _,info in ipairs(data.windows) do
+                    if type(info)=='table' and type(info.name)=='string' and pages[info.name] and allowed(info.name) and not windows[info.name] and number(info.x) and number(info.y) then
+                        B.detach(info.name,Vector2.new(info.x,info.y))
+                        local win=windows[info.name]
+                        if win then
+                            if number(info.w) and number(info.h) then sizeWindow(win,info.w,info.h,false) end
+                            clampWindow(win,info.x,info.y)
+                            if info.minimized==true then
+                                win.minimized=true; win.body.Visible=false; win.resizeGrip.Visible=false; win.frame.Size=UDim2.fromOffset(math.min(230,viewport().X),38); win.min.Text='+'; clampWindow(win,info.x,info.y)
+                            end
+                        end
+                    end
+                end
+            end
+            if type(data.active)=='string' and tabs[data.active] then selectDocked(data.active)
+            elseif #order>0 then selectDocked(order[1])
+            else B.open('Home',true) end
+            main.Visible=true; mini.Visible=false; minimized=false; gui.Enabled=true
+        end
+        task.spawn(function()
+            while alive and gui.Parent do task.wait(3); if alive and gui.Parent and autoSave then saveUI(false) end end
+        end)
+    end
+    return B
+end)()
+
+cat=byId(selectedId).cat; refreshEditor(); refreshReturn(); redraw(); switch("Home"); if browser.restoreLayout then browser.restoreLayout() end; say("Nacho Hub ready"); if loadNote~="" then say(loadNote) end
