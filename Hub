@@ -1,4 +1,4 @@
--- Nacho Hub V1.9 NPC Zone Cycle (weight recommendations only). Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.4 Browser Analytics (weight recommendations only). Native Roblox GUI; no external UI library.
 -- Adds BT and BT+FS coordination; no chain equip or simultaneous-equipment bug.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -11,10 +11,92 @@ local Lighting = game:GetService("Lighting")
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local GUI_NAME = "CustomScriptV3"
-local existing = playerGui:FindFirstChild(GUI_NAME)
-if existing then existing:Destroy() end
-local progressGui = playerGui:FindFirstChild("NachoHubProgress")
-if progressGui then progressGui:Destroy() end
+-- Runtime lifecycle. Persistent UI/zone/history configurations are deliberately untouched.
+local lifecycle=(function()
+    local env=_G
+    if type(getgenv)=="function" then
+        local ok,v=pcall(getgenv); if ok and type(v)=="table" then env=v end
+    end
+    local key="__NachoHubLifecycle"
+    local previous=env[key]
+    local L={owner="NachoHub",active=true,callbacks={},threads={},connections={}}
+    local function safe(fn,...)
+        local ok,err=pcall(fn,...)
+        if not ok then warn("[Nacho cleanup] "..tostring(err)) end
+        return ok
+    end
+    function L.onStop(fn)
+        if L.active then table.insert(L.callbacks,fn) else safe(fn) end
+    end
+    local function queue(kind,seconds,fn,...)
+        if not L.active then return end
+        local args=table.pack(...)
+        local thread
+        thread=coroutine.create(function()
+            if L.active then
+                local ok,err=pcall(fn,table.unpack(args,1,args.n))
+                L.threads[thread]=nil
+                if not ok and L.active then warn("[Nacho task] "..tostring(err)) end
+            else L.threads[thread]=nil end
+        end)
+        L.threads[thread]=true
+        if kind=="delay" then task.delay(seconds,thread)
+        elseif kind=="defer" then task.defer(thread)
+        else task.spawn(thread) end
+        return thread
+    end
+    function L.spawn(fn,...) return queue("spawn",0,fn,...) end
+    function L.defer(fn,...) return queue("defer",0,fn,...) end
+    function L.delay(seconds,fn,...) return queue("delay",seconds,fn,...) end
+    function L.stop(fromDestroy)
+        if not L.active then return end
+        L.active=false
+        for _,c in ipairs(L.connections) do safe(function() c:Disconnect() end) end
+        table.clear(L.connections)
+        local current=coroutine.running()
+        for thread in pairs(L.threads) do
+            if thread~=current and coroutine.status(thread)~="dead" then
+                safe(task.cancel,thread)
+            end
+        end
+        table.clear(L.threads)
+        for _,fn in ipairs(L.callbacks) do safe(fn) end
+        table.clear(L.callbacks)
+        if L.loadingGui then safe(function() L.loadingGui:Destroy() end); L.loadingGui=nil end
+        if not fromDestroy and L.gui then safe(function() L.gui:Destroy() end) end
+        if env[key]==L then env[key]=nil end
+        L.gui=nil
+    end
+    function L.cleanPrevious()
+        -- Registered versions stop synchronously; older versions use their Destroying handlers.
+        if type(previous)=="table" and previous.owner=="NachoHub" and type(previous.stop)=="function" then
+            safe(previous.stop)
+        end
+        previous=nil
+        local legacyNames={CustomScriptV3=true,NachoHubProgress=true,NachoHubLoading=true}
+        for _,obj in ipairs(playerGui:GetChildren()) do
+            if obj~=L.gui and obj~=L.loadingGui and obj:IsA("ScreenGui") and legacyNames[obj.Name] then
+                safe(function() obj:Destroy() end)
+            end
+        end
+    end
+    function L.cleanLegacyMarkers()
+        -- Only exact, verified hub-owned overlay names and classes; no game objects.
+        for _,p in ipairs(Players:GetPlayers()) do
+            local ch=p.Character
+            if ch then
+                for _,obj in ipairs(ch:GetDescendants()) do
+                    if (obj.Name=="NachoESPHighlight" and obj:IsA("Highlight"))
+                        or (obj.Name=="NachoESPTag" and obj:IsA("BillboardGui")) then
+                        safe(function() obj:Destroy() end)
+                    end
+                end
+            end
+        end
+    end
+    env[key]=L
+    return L
+end)()
 local function rgb(r,g,b) return Color3.fromRGB(r,g,b) end
 local C = {bg=rgb(17,17,19), side=rgb(22,22,25), card=rgb(28,28,32), border=rgb(49,49,55), text=rgb(239,239,242), dim=rgb(153,153,163), accent=rgb(230,83,97), green=rgb(100,207,153)}
 local PAGE_MIN_WIDTH = 580
@@ -34,7 +116,7 @@ end
 local function button(parent,str,fn,props)
     local p={BackgroundColor3=C.card,BorderSizePixel=0,Text=str,Font=Enum.Font.GothamMedium,TextSize=13,TextColor3=C.text,AutoButtonColor=true,Size=UDim2.new(1,0,0,34)}
     for k,v in pairs(props or {}) do p[k]=v end
-    local b=create("TextButton",parent,p); corner(b,6); if fn then b.Activated:Connect(fn) end; return b
+    local b=create("TextButton",parent,p); corner(b,6); if fn then b.Activated:Connect(function(...) if lifecycle.active then return fn(...) end end) end; return b
 end
 local function field(parent,placeholder,value,props)
     local p={BackgroundColor3=C.card,BorderSizePixel=0,Text=value or "",PlaceholderText=placeholder,PlaceholderColor3=C.dim,TextColor3=C.text,TextSize=13,Font=Enum.Font.Gotham,ClearTextOnFocus=false,TextXAlignment=Enum.TextXAlignment.Left,Size=UDim2.new(1,0,0,34)}
@@ -46,12 +128,59 @@ local function layout(o,gap)
 end
 local function pad(o,n) create("UIPadding",o,{PaddingTop=UDim.new(0,n),PaddingBottom=UDim.new(0,n),PaddingLeft=UDim.new(0,n),PaddingRight=UDim.new(0,n)}) end
 local gui=create("ScreenGui",playerGui,{Name=GUI_NAME,ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=80,ZIndexBehavior=Enum.ZIndexBehavior.Sibling})
+lifecycle.gui=gui
+-- Also support external destruction of the GUI.
+gui.Destroying:Connect(function() lifecycle.stop(true) end)
+local loading=(function()
+    local mode,index="Dark",1
+    local function loadTheme(raw)
+        if type(raw)~="string" then return end
+        local ok,v=pcall(function() return Http:JSONDecode(raw) end)
+        if ok and type(v)=="table" then
+            if v.mode=="Dark" or v.mode=="Light" then mode=v.mode end
+            if type(v.palette)=="number" and v.palette%1==0 and v.palette>=1 and v.palette<=10 then index=v.palette end
+        end
+    end
+    if type(readfile)=="function" then
+        for _,path in ipairs({"NachoHub_Appearance.json","NachoHub_UI_"..game.PlaceId.."_"..player.UserId..".json"}) do
+            local ok,v=pcall(readfile,path); if ok then loadTheme(v) end
+        end
+    end
+    loadTheme(playerGui:GetAttribute("NachoHubUIConfig_"..game.PlaceId.."_"..player.UserId))
+    local palette={rgb(125,128,137),rgb(62,113,192),rgb(120,126,135),rgb(77,101,143),rgb(35,139,137),rgb(79,139,65),rgb(116,141,111),rgb(199,115,45),rgb(153,114,91),rgb(196,96,123)}
+    local bg=mode=="Dark" and rgb(24,24,28) or rgb(248,249,251)
+    local fg=mode=="Dark" and rgb(240,240,242) or rgb(29,31,37)
+    local dim=mode=="Dark" and rgb(157,157,166) or rgb(100,104,115)
+    local g=create("ScreenGui",playerGui,{Name="NachoHubLoading",ResetOnSpawn=false,IgnoreGuiInset=true,DisplayOrder=1000})
+    lifecycle.loadingGui=g
+    local f=create("Frame",g,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromScale(.5,.5),Size=UDim2.fromOffset(310,150),BackgroundColor3=bg,BorderSizePixel=0}); corner(f,13)
+    stroke(f,mode=="Dark" and rgb(55,55,62) or rgb(210,212,219))
+    text(f,"I N I T I A L I Z I N G",10,{Position=UDim2.fromOffset(0,12),Size=UDim2.new(1,0,0,20),TextXAlignment=Enum.TextXAlignment.Center,TextColor3=dim})
+    text(f,"Nacho Hub",22,{Position=UDim2.fromOffset(0,38),Size=UDim2.new(1,0,0,30),TextXAlignment=Enum.TextXAlignment.Center,TextColor3=fg,Font=Enum.Font.GothamBold})
+    local track=create("Frame",f,{Position=UDim2.fromOffset(24,89),Size=UDim2.new(1,-48,0,5),BackgroundColor3=mode=="Dark" and rgb(54,54,60) or rgb(218,220,226),BorderSizePixel=0}); corner(track,4)
+    local fill=create("Frame",track,{Size=UDim2.fromScale(0,1),BackgroundColor3=palette[index],BorderSizePixel=0}); corner(fill,4)
+    local status=text(f,"Starting…",11,{Position=UDim2.fromOffset(24,103),Size=UDim2.new(1,-95,0,25),TextColor3=dim})
+    local percent=text(f,"0%",11,{Position=UDim2.new(1,-70,0,103),Size=UDim2.fromOffset(46,25),TextColor3=dim,TextXAlignment=Enum.TextXAlignment.Right})
+    gui.Enabled=false
+    return function(n,label,beforeYield)
+        if not lifecycle.active or not g.Parent then return false end
+        fill.Size=UDim2.fromScale(n/100,1); status.Text=label; percent.Text=tostring(n).."%"
+        if beforeYield then beforeYield() end
+        task.wait()
+        if not lifecycle.active or not g.Parent then return false end
+        if n==100 then g:Destroy(); lifecycle.loadingGui=nil; gui.Enabled=true end
+        return true
+    end
+end)()
+if not loading(3,"Stopping previous version…",lifecycle.cleanPrevious) then return end
+-- Allow legacy Destroying callbacks to run before removing remaining hub overlays.
+if not loading(8,"Cleaning old interface & overlays…",lifecycle.cleanLegacyMarkers) then return end
 local camera=workspace.CurrentCamera
 local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V1.9",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.4",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -165,7 +294,7 @@ local function makeIcon()
 end
 local iconMade=false
 local function ensureIcon() if not iconMade then iconMade=true; makeIcon() end end
-mini.Destroying:Connect(function() if editableIcon then pcall(function() editableIcon:Destroy() end); editableIcon=nil end end)
+lifecycle.onStop(function() if editableIcon then pcall(function() editableIcon:Destroy() end); editableIcon=nil end end)
 local body=create("Frame",main,{BackgroundTransparency=1,Position=UDim2.fromOffset(0,82),Size=UDim2.new(1,0,1,-82),ClipsDescendants=true})
 create("Frame",main,{BackgroundColor3=C.border,BorderSizePixel=0,Position=UDim2.fromOffset(0,81),Size=UDim2.new(1,0,0,1)})
 local sidebar=create("Frame",body,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(0,174,1,0)})
@@ -175,7 +304,7 @@ create("Frame",profile,{BackgroundColor3=C.border,BorderSizePixel=0,Size=UDim2.n
 local avatar=create("ImageButton",profile,{BackgroundColor3=C.card,BorderSizePixel=0,Position=UDim2.fromOffset(4,12),Size=UDim2.fromOffset(38,38)}); corner(avatar,19)
 text(profile,player.DisplayName,12,{Position=UDim2.fromOffset(50,12),Size=UDim2.new(1,-52,0,18),Font=Enum.Font.GothamBold,TextTruncate=Enum.TextTruncate.AtEnd})
 text(profile,"@"..player.Name,10,{Position=UDim2.fromOffset(50,30),Size=UDim2.new(1,-52,0,18),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
-task.spawn(function() local ok,url=pcall(function() return Players:GetUserThumbnailAsync(player.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100) end); if ok and avatar.Parent then avatar.Image=url end end)
+lifecycle.spawn(function() local ok,url=pcall(function() return Players:GetUserThumbnailAsync(player.UserId,Enum.ThumbnailType.HeadShot,Enum.ThumbnailSize.Size100x100) end); if ok and avatar.Parent then avatar.Image=url end end)
 local content=create("Frame",body,{BackgroundTransparency=1,Position=UDim2.fromOffset(174,0),Size=UDim2.new(1,-174,1,0),ClipsDescendants=true})
 -- Fixed footer: independent runtime states and event history.
 local footer=create("Frame",content,{Name="HubFooter",BackgroundColor3=C.bg,BorderSizePixel=0,Position=UDim2.new(0,0,1,-56),Size=UDim2.new(1,0,0,56)})
@@ -213,8 +342,12 @@ local function say(message)
     if consoleOutput and consoleOutput.Parent then consoleOutput.Text=table.concat(consoleLines,"\n") end
 end
 local alive=true
-local connections={}
-local function connect(signal,fn) local c=signal:Connect(fn); table.insert(connections,c); return c end
+lifecycle.onStop(function() alive=false end)
+local connections=lifecycle.connections
+local function connect(signal,fn)
+    local c=signal:Connect(function(...) if lifecycle.active then return fn(...) end end)
+    table.insert(connections,c); return c
+end
 local function rootOf(p)
     local ch=p and p.Character; local hum=ch and ch:FindFirstChildOfClass("Humanoid"); local root=ch and ch:FindFirstChild("HumanoidRootPart")
     if hum and hum.Health>0 and root then return root,hum end
@@ -352,7 +485,7 @@ button(header,"□",function()
     else normalPos,normalSize=main.Position,main.Size; maximized=true; local v=viewport(); apply(0,0,v.X,v.Y) end
 end,{Position=UDim2.new(1,-68,0,7),Size=UDim2.fromOffset(27,27),TextSize=17})
 button(header,"×",function()
-    if main:GetAttribute("KeybindVisibility") then gui.Enabled=false else gui:Destroy() end
+    if main:GetAttribute("KeybindVisibility") then gui.Enabled=false else lifecycle.stop() end
 end,{Position=UDim2.new(1,-36,0,7),Size=UDim2.fromOffset(27,27),TextSize=19})
 local drag
 local function begin(input,edge)
@@ -411,7 +544,7 @@ local stats = {
     {name = "Name", key = "NameTxt"},
 }
 local noValue = "—"
-local suffixes = {"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc"}
+local suffixes = {"K", "M", "B", "T", "Qa", "Qi", "Sx", "Sp", "Oc", "No", "Dc", "Ud", "Dd", "Td", "Qad", "Qid", "Sxd", "Spd", "Ocd", "Nod", "Vg"}
 local powers = {[""] = 0}
 for index, suffix in ipairs(suffixes) do
     powers[suffix:lower()] = index * 3
@@ -542,6 +675,7 @@ end
 return {stats=stats,read=readSnapshot,readMonitor=readMonitor,parse=parseStat,format=formatAmount,time=formatTime,finite=finiteNumber,none=noValue}
 end)()
 
+if not loading(25,"Building training interface…") then return end
 -- Zone store. IDs remain stable when a zone is renamed; Return on death reads live coordinates.
 local categories={"General","Fist","Psychic","Body","Custom"}
 local zones={}
@@ -627,6 +761,13 @@ local function refreshEditor()
     if not z then nameBox.Text=""; coordBox.Text=""; colorBox.Text="#E65361"; zoneInfo.Text="No selected zone"; return end
     nameBox.Text=z.name; coordBox.Text=coords(z); colorBox.Text=z.color; zoneInfo.Text="Category: "..z.cat.."  |  ID: "..z.id; refreshReturn()
 end
+local trainingDisplay={chain=0,weight=0,autoMode=nil,
+    bt={{100,1e4,1e5,1e6,1e7,1e9,1e11,1e13},
+        {25e12,66.25e12,175.5e12,465.2e12,1.232e15,3.267e15,8.657e15,22.94e15},
+        {60e15,159e15,421.3e15,1.116e18,2.958e18,7.841e18,20.77e18,55.06e18},
+        {150e18,397.5e18,1.053e21,2.791e21,7.397e21,19.60e21,51.94e21,137.6e21},
+        {399.9e21,1.059e24,2.808e24,7.443e24,19.72e24,52.27e24,138.5e24,367.0e24}},
+    fsWeights={3e14,3e16,3e18,3e20,3e22,3e24,3e26},fsZones={19,1e5,1e9,1e11,1e13}}
 local function redraw()
     for _,c in ipairs(zoneList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
     for n,b in pairs(catButtons) do b.TextColor3=n==cat and C.accent or C.dim end
@@ -635,11 +776,30 @@ local function redraw()
         local names={f={"19 FS","100K FS","1B FS","100B FS","10T FS"},p={"1M PP","1B PP","1T PP","1Qa PP","100Qa PP","10Qi PP","1Sx PP","250Sx PP","60Sp PP","15Oc PP"},b={"100 BT","10K BT","100K BT","1M BT","10M BT","1B BT","100B BT","10T BT"}}
         local prefix,number=z.id:match("^([fpb])(%d+)$")
         local required=prefix and names[prefix] and names[prefix][tonumber(number)]
+        local i=tonumber(number)
+        if prefix=="b" and i then
+            local threshold=trainingDisplay.bt[trainingDisplay.chain+1][i]
+            if threshold then required=statAPI.format(threshold).." BT"..(trainingDisplay.chain==0 and " (base)" or " | Chain "..trainingDisplay.chain) end
+        elseif prefix=="f" and i and trainingDisplay.weight>0 then
+            local req=trainingDisplay.fsWeights[trainingDisplay.weight]
+            if req then required=required.." | Weight "..trainingDisplay.weight..": "..statAPI.format(req).." FS" end
+        end
         local label=required and ("Zone "..number.." — "..required) or z.name
         local b=button(zoneList,(z.id==selectedId and "●  " or "○  ")..label,function() selectedId=item.id; refreshEditor(); redraw() end,{TextXAlignment=Enum.TextXAlignment.Left,TextColor3=colorOf(z.color),BackgroundColor3=z.id==selectedId and C.border or C.card}); b:SetAttribute("FixedTextColor",true); create("UIPadding",b,{PaddingLeft=UDim.new(0,10)})
     end end
 end
 for _,n in ipairs(categories) do local category=n; catButtons[n]=button(chips,n,function() cat=category; selectedId=nil; for _,z in ipairs(zones) do if z.cat==cat then selectedId=z.id; break end end; refreshEditor(); redraw() end,{Size=chipSize,TextSize=11}) end
+do
+    local r,sz=row(selectSec,2); r.LayoutOrder=-3
+    local b1,b2
+    local function sync()
+        b1.Text=trainingDisplay.chain==0 and "BT: No chain" or "BT: Chain "..trainingDisplay.chain
+        b2.Text=trainingDisplay.weight==0 and "FS: No weight" or "FS: Weight "..trainingDisplay.weight
+    end
+    b1=button(r,"",function() trainingDisplay.chain=(trainingDisplay.chain+1)%5; sync(); redraw() end,{Size=sz})
+    b2=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; sync(); redraw() end,{Size=sz})
+    trainingDisplay.sync=sync; sync()
+end
 local function teleport(z)
     if not z then say("Select a zone first"); return false end
     local root=rootOf(player); if not root then say("Character not ready"); return false end
@@ -705,7 +865,7 @@ local function periodic(parent,name,interval,fn)
             loops[name]=false; set(false); say("Fist is managed by Auto Train; stop Auto Train first"); return
         end
         if not enabled then return end
-        task.spawn(function()
+        lifecycle.spawn(function()
             while alive and loops[name] and rev==revision do
                 local ok,err=pcall(fn)
                 if not ok then loops[name]=false; set(false); say(name..": "..tostring(err)); break end
@@ -732,32 +892,89 @@ periodic(training,"Speed",.25,function() trainingAction("Add_MS_Request") end)
 button(training,"Split",function() local ch=player.Character; local torso=ch and ch:FindFirstChild("UpperTorso"); local waist=torso and torso:FindFirstChild("Waist"); if waist then waist:Destroy(); say("Split applied") else say("Waist not available") end end)
 -- Misc: one shared selected player, live list, independent switches.
 local misc=page("Misc","General utilities and session controls.")
-local playersSec=section(page("Players","Player selection and existing player controls."),"Target player")
-local chosenId
-local chosenLabel=text(playersSec,"Selected: none",12,{TextColor3=C.dim})
-local search=field(playersSec,"Search player name","")
-local playerList=create("ScrollingFrame",playersSec,{BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,116),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4}); corner(playerList); pad(playerList,5); layout(playerList,4)
-local function redrawPlayers()
-    for _,c in ipairs(playerList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
-    local q=search.Text:lower(); local list=Players:GetPlayers(); table.sort(list,function(a,b) return a.Name:lower()<b.Name:lower() end)
-    for _,p in ipairs(list) do if p~=player and (p.Name:lower():find(q,1,true) or p.DisplayName:lower():find(q,1,true)) then
-        local target=p; button(playerList,(p.UserId==chosenId and "● " or "")..p.DisplayName.."  (@"..p.Name..")",function() chosenId=target.UserId; chosenLabel.Text="Selected: "..target.Name; redrawPlayers() end,{Size=UDim2.new(1,-5,0,30),TextColor3=p.UserId==chosenId and C.accent or C.text})
-    end end
-end
-connect(search:GetPropertyChangedSignal("Text"),redrawPlayers); connect(Players.PlayerAdded,redrawPlayers); connect(Players.PlayerRemoving,function(p) if p.UserId==chosenId then chosenId=nil; chosenLabel.Text="Selected: none" end; task.defer(function() if alive then redrawPlayers() end end) end); redrawPlayers()
+if not loading(40,"Building player list…") then return end
+local playerHighlights={}
+do
+local playersSec=section(page("Players","Server players, quick actions and selected profile."),"Players")
+local chosenId,expandedId
+local playerUI={}
+local search=field(playersSec,"Find a player…","")
+local playerCount=text(playersSec,"Players: —",11,{TextColor3=C.dim,Size=UDim2.new(1,0,0,16)})
+local playerList=create("ScrollingFrame",playersSec,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,0,0,310),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y}); corner(playerList); pad(playerList,3); layout(playerList,3)
+-- Persistent inline action strip; only its position in the list changes.
+local movement=create("Frame",playersSec,{Name="InlinePlayerActions",BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,-5,0,44),Visible=false})
+corner(movement,6); pad(movement,5)
+create("UIGridLayout",movement,{CellSize=UDim2.new(0.2,-5,0,32),CellPadding=UDim2.fromOffset(5,0),FillDirectionMaxCells=5,SortOrder=Enum.SortOrder.LayoutOrder})
 local function targetRoot() return rootOf(chosenId and Players:GetPlayerByUserId(chosenId)) end
-local movement=playersSec
-local function tpPlayer(sit)
-    local r,h=rootOf(player); local t=targetRoot(); if not r or not t then return false end
-    r.CFrame=sit and (t.CFrame*CFrame.new(0,2,1)) or t.CFrame
-    if sit then h.Sit=true end; return true
+local function tpPlayer()
+    local r=rootOf(player); local t=targetRoot(); if not r or not t then return false end
+    r.CFrame=t.CFrame; return true
 end
-button(movement,"TP to player",function() if not tpPlayer(false) then say("Select a living target player") else say("Teleported to selected player") end end)
-periodic(movement,"Sit on head",.15,function() tpPlayer(true) end)
-periodic(movement,"TP spam",.2,function() tpPlayer(false) end)
-local skills=playersSec
-periodic(skills,"Spam R",.5,function() local r=rootOf(player); if r then local p=r.Position; remote({"Skill_SpherePunch",Vector3.new(p.X,999999,p.Z)}) end end)
-periodic(skills,"Spam C",.35,function() if rootOf(player) then remote({"Skill_Punch","Left"}); remote({"Skill_Punch","Right"}) end end)
+local function choosePlayer(p)
+    if p==player then return end
+    if chosenId~=p.UserId and playerUI.stopActions then playerUI.stopActions() end
+    if chosenId~=p.UserId then expandedId=nil end
+    chosenId=p.UserId
+end
+local function redrawPlayers()
+    local pos=playerList.CanvasPosition
+    -- Reparent the existing controls before rebuilding rows; preserve callbacks and toggles.
+    movement.Visible=false; movement.Parent=playersSec
+    for _,c in ipairs(playerList:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end
+    playerUI.rows={}
+    local q=search.Text:lower(); local list=Players:GetPlayers(); playerCount.Text="Players: "..#list.." / "..Players.MaxPlayers; table.sort(list,function(a,b) if a==player then return b~=player elseif b==player then return false end return a.Name:lower()<b.Name:lower() end)
+    local order=0
+    for _,p in ipairs(list) do if p.Name:lower():find(q,1,true) or p.DisplayName:lower():find(q,1,true) then
+        order=order+2
+        local target=p; local self=p==player
+        local r=create("Frame",playerList,{Size=UDim2.new(1,-5,0,52),LayoutOrder=order,BackgroundColor3=p.UserId==chosenId and C.border or C.card,BorderSizePixel=0}); corner(r,6)
+        local profile=button(r,"",function()
+            if self then return end
+            local wasOpen=expandedId==target.UserId
+            choosePlayer(target)
+            expandedId=not wasOpen and target.UserId or nil
+            redrawPlayers()
+        end,{BackgroundTransparency=1,Size=UDim2.new(1,-235,1,0)})
+        local avatar=create("ImageLabel",profile,{BackgroundTransparency=1,Position=UDim2.fromOffset(6,8),Size=UDim2.fromOffset(36,36),Image="rbxthumb://type=AvatarHeadShot&id="..p.UserId.."&w=150&h=150"}); corner(avatar,18)
+        text(profile,p.DisplayName..(self and "  [YOU]" or ""),13,{Position=UDim2.fromOffset(49,5),Size=UDim2.new(1,-52,0,20),TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamMedium})
+        local sub=text(profile,"@"..p.Name,11,{Position=UDim2.fromOffset(49,27),Size=UDim2.new(1,-52,0,16),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+        if not self then
+            button(r,"Teleport",function() choosePlayer(target); if not tpPlayer() then say("Target unavailable") end; redrawPlayers() end,{Position=UDim2.new(1,-232,0,11),Size=UDim2.fromOffset(72,30),TextSize=11})
+            local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,11),Size=UDim2.fromOffset(76,30),TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
+            button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,11),Size=UDim2.fromOffset(70,30),TextSize=11})
+        end
+        playerUI.rows[p]={sub=sub,frame=r}
+        if not self and expandedId==p.UserId then
+            movement.LayoutOrder=order+1; movement.Parent=playerList; movement.Visible=true
+        end
+    end end
+    playerList.CanvasPosition=pos
+end
+connect(search:GetPropertyChangedSignal("Text"),redrawPlayers); connect(Players.PlayerAdded,redrawPlayers); connect(Players.PlayerRemoving,function(p)
+    playerHighlights[p.UserId]=nil
+    if p.UserId==chosenId then if playerUI.stopActions then playerUI.stopActions() end; chosenId=nil; expandedId=nil; movement.Visible=false end
+    lifecycle.defer(function() if alive then redrawPlayers() end end)
+end)
+local function stopPeriodic(name,setter) loops[name]=false; setter(false) end
+button(movement,"TP to player",function() if not tpPlayer() then say("Select a living target player") end end)
+local skills=movement
+local stopTP=periodic(movement,"TP spam",.2,function() tpPlayer() end)
+local stopR=periodic(skills,"Spam R",.5,function() local r=rootOf(player); if r then local p=r.Position; remote({"Skill_SpherePunch",Vector3.new(p.X,999999,p.Z)}) end end)
+local stopC=periodic(skills,"Spam C",.35,function() if rootOf(player) then remote({"Skill_Punch","Left"}); remote({"Skill_Punch","Right"}) end end)
+playerUI.stopActions=function() stopPeriodic("TP spam",stopTP); stopPeriodic("Spam R",stopR); stopPeriodic("Spam C",stopC); if playerUI.stopSpectate then playerUI.stopSpectate() end end
+redrawPlayers()
+lifecycle.spawn(function()
+    while alive and gui.Parent do
+        if pages.Players.Visible then
+            local root=rootOf(player)
+            for p,entry in pairs(playerUI.rows or {}) do
+                local target=rootOf(p)
+                if entry.sub.Parent then entry.sub.Text="@"..p.Name..(p==player and " · Here" or root and target and string.format(" · %.0f studs",(root.Position-target.Position).Magnitude) or " · —") end
+            end
+        end
+        task.wait(1)
+    end
+end)
 -- Spectate follows the selected player's character, including after respawn.
 do
     local watching=false
@@ -780,7 +997,7 @@ do
         if not watching then return end
         local target=chosenId and Players:GetPlayerByUserId(chosenId)
         if not target then
-            watching=false; setSpectate(false); restoreCamera(); say("Spectate stopped: no target")
+            watching=false; playerUI.watching=nil; setSpectate(false); restoreCamera(); say("Spectate stopped: no target"); redrawPlayers()
             return
         end
         local ch=target.Character
@@ -794,26 +1011,41 @@ do
         if cam.CameraType~=Enum.CameraType.Custom then cam.CameraType=Enum.CameraType.Custom end
         if cam.CameraSubject~=hum then cam.CameraSubject=hum end
     end
-    setSpectate=toggle(playersSec,"Spectate",false,function(v)
+    setSpectate=toggle(movement,"Spectate",false,function(v)
         watching=v
+        playerUI.watching=v and chosenId or nil
         if v then
             updateSpectate()
             if watching then say("Spectating selected player") end
         else
             restoreCamera(); say("Spectate off")
         end
+        redrawPlayers()
     end)
+    local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5}
+    for _,b in ipairs(movement:GetChildren()) do
+        if b:IsA("TextButton") then
+            local name=b.Text:match("^(.-)%s+%[") or b.Text
+            b.LayoutOrder=actionOrder[name] or 99; b.TextSize=11
+        end
+    end
+    playerUI.stopSpectate=function() watching=false; playerUI.watching=nil; setSpectate(false); restoreCamera() end
+    playerUI.spectate=function(p)
+        if watching and playerUI.watching==p.UserId then playerUI.stopSpectate(); return end
+        choosePlayer(p); watching=true; playerUI.watching=p.UserId; setSpectate(true); updateSpectate()
+    end
     connect(Players.PlayerRemoving,function(p)
         if watching and not chosenId then
-            watching=false; setSpectate(false); restoreCamera(); say("Spectate stopped: player left")
+            watching=false; playerUI.watching=nil; setSpectate(false); restoreCamera(); say("Spectate stopped: player left")
         end
     end)
-    task.spawn(function()
+    lifecycle.spawn(function()
         while alive and gui.Parent do
             updateSpectate(); task.wait(.2)
         end
     end)
-    gui.Destroying:Connect(function() watching=false; restoreCamera() end)
+    lifecycle.onStop(function() watching=false; restoreCamera() end)
+end
 end
 local resp=section(misc,"Session utilities")
 -- Locally rendered player outlines and nametags. No server requests.
@@ -883,12 +1115,11 @@ do
         for p in pairs(markers) do remove(p) end
     end
     local function refreshESP()
-        if not enabled then return end
         for p in pairs(markers) do
-            if p.Parent~=Players or markers[p].character~=p.Character then remove(p) end
+            if p.Parent~=Players or markers[p].character~=p.Character or (not enabled and not playerHighlights[p.UserId]) then remove(p) end
         end
         for _,p in ipairs(Players:GetPlayers()) do
-            if p~=player then
+            if p~=player and (enabled or playerHighlights[p.UserId]) then
                 local ch=p.Character
                 local head=ch and ch:FindFirstChild("Head")
                 local hum=ch and ch:FindFirstChildOfClass("Humanoid")
@@ -900,14 +1131,18 @@ do
                     local label=text(tag,"",12,{Font=fontOptions[selectedFont].font,Size=UDim2.fromScale(1,1),TextColor3=rgb(245,245,245),TextStrokeColor3=rgb(12,12,14),TextStrokeTransparency=.35,TextXAlignment=Enum.TextXAlignment.Center,TextTruncate=Enum.TextTruncate.AtEnd})
                     markers[p]={character=ch,highlight=highlight,tag=tag,label=label}
                 end
-                if markers[p] and hum then updateTag(p,hum,ch,markers[p]) end
+                if markers[p] and hum then
+                    local color=playerHighlights[p.UserId] and rgb(80,220,120) or rgb(230,83,97)
+                    markers[p].highlight.FillColor=color; markers[p].highlight.OutlineColor=color
+                    updateTag(p,hum,ch,markers[p])
+                end
             end
         end
     end
     local espPanel=section(page("ESP","Display options for player outlines and labels."),"Overlay settings")
     toggle(espPanel,"ESP",false,function(v)
         enabled=v
-        if v then refreshESP() else clear() end
+        refreshESP()
         say(v and "ESP enabled" or "ESP off")
     end)
     toggle(espPanel,"ESP Health %",false,function(v)
@@ -917,13 +1152,13 @@ do
         showDistance=v; if enabled then refreshESP() end
     end)
     connect(Players.PlayerRemoving,remove)
-    task.spawn(function()
+    lifecycle.spawn(function()
         while alive and gui.Parent do
-            if enabled then refreshESP() end
+            refreshESP()
             task.wait(.5)
         end
     end)
-    gui.Destroying:Connect(function() enabled=false; clear() end)
+    lifecycle.onStop(function() enabled=false; clear() end)
 end
 -- Explicit two-step launch of user-specified third-party code.
 do
@@ -937,7 +1172,7 @@ do
             launchButton.Text="Confirm INF Yield (external code)"
             say("External code is unverified. Click again within 8 seconds to run.")
             local stamp=armedUntil
-            task.delay(8,function()
+            lifecycle.delay(8,function()
                 if alive and launchButton.Parent and armedUntil==stamp and not busy then
                     armedUntil=0; launchButton.Text="INF Yield"
                 end
@@ -945,7 +1180,7 @@ do
             return
         end
         armedUntil=0; busy=true; launchButton.Text="Loading INF Yield..."
-        task.spawn(function()
+        lifecycle.spawn(function()
             local ok,err=pcall(function()
                 local source=game:HttpGet("https://rawscripts.net/raw/Universal-Script-Infinite-Yield-FE-239454")
                 local fn,compileError=loadstring(source)
@@ -979,7 +1214,7 @@ do
     local interval=540 -- 9 minutes
     local generation=0
     local function schedule(token)
-        task.delay(interval,function()
+        lifecycle.delay(interval,function()
             if not alive or not gui.Parent or not antiAfk or token~=generation then return end
             local ok=pcall(function() local vu=game:GetService("VirtualUser"); vu:CaptureController(); vu:ClickButton2(Vector2.new(0,0)) end)
             if not ok then showState("Anti-AFK","ERR"); say("Anti-AFK unavailable in this client") else showState("Anti-AFK","ON") end
@@ -1000,14 +1235,14 @@ local function watchCharacter(ch)
     if deathConn then deathConn:Disconnect(); deathConn=nil end
     local hum=ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid",10)
     if not alive or player.Character~=ch or not hum then return end
-    deathConn=hum.Died:Connect(function() lifeEnded=time(); deathAt=os.clock(); if quick then quickRespawn() end end)
+    deathConn=hum.Died:Connect(function() if not lifecycle.active then return end; lifeEnded=time(); deathAt=os.clock(); if quick then quickRespawn() end end)
 end
 connect(player.CharacterAdded,function(ch)
     lifeStarted=time(); lifeEnded=nil
     returnGeneration=returnGeneration+1; local token=returnGeneration
     local delay=deathAt and math.max(0,5-(os.clock()-deathAt)) or 5; deathAt=nil
     if returnEnabled and byId(returnId) then
-        task.delay(delay,function()
+        lifecycle.delay(delay,function()
             if not alive or not returnEnabled or token~=returnGeneration or player.Character~=ch then return end
             ch:WaitForChild("HumanoidRootPart",15); ch:WaitForChild("Humanoid",15)
             if alive and returnEnabled and token==returnGeneration and player.Character==ch then local z=byId(returnId); if z then teleport(z) end end
@@ -1015,12 +1250,12 @@ connect(player.CharacterAdded,function(ch)
     end
     watchCharacter(ch)
 end)
-if player.Character then task.spawn(watchCharacter,player.Character) end
-task.spawn(function() while alive do if os.clock()<skipUntil then skipVisual() end; task.wait(.15) end end)
-gui.Destroying:Connect(function()
+if player.Character then lifecycle.spawn(watchCharacter,player.Character) end
+lifecycle.spawn(function() while alive do if os.clock()<skipUntil then skipVisual() end; task.wait(.15) end end)
+lifecycle.onStop(function()
     alive=false; returnEnabled=false; returnGeneration=returnGeneration+1; drag=nil; miniDrag=nil
-    for _,c in ipairs(connections) do c:Disconnect() end
-    if deathConn then deathConn:Disconnect() end
+    table.clear(loops)
+    if deathConn then deathConn:Disconnect(); deathConn=nil end
 end)
 do
 local sessionPanel = resp
@@ -1175,6 +1410,7 @@ local function buildProgress()
         combinedReady=false; combinedError=nil; managedCharacter=nil; managedLastMove=-math.huge
     end
     local function syncMode()
+        trainingDisplay.autoMode=monitorEnabled and mode or nil
         managedTrainingActive=monitorEnabled and isBTMode()
         if managedTrainingActive then takeFistControl() end
     end
@@ -1252,7 +1488,7 @@ local function buildProgress()
         if combinedError then note("BT active | FS unavailable: "..combinedError)
         else note(mode.." active | "..btZoneLabel(best.id),true) end
     end
-    task.spawn(function()
+    lifecycle.spawn(function()
         while alive and gui.Parent do
             if combinedReady and managedTrainingActive and mode=="BT+FS" and not npcFarmActive and not npcCycleActive and not returnEnabled then
                 local root=rootOf(player); local ch=player.Character
@@ -1400,7 +1636,7 @@ local function buildProgress()
             npcFarmActive=true
             farmNote.Text="NPC Stack: ON"; farmNote.TextColor3=C.green
             say("NPC Stack enabled")
-            task.spawn(function()
+            lifecycle.spawn(function()
                 while alive and npcFarmActive and revision==token do
                     local ok,err=pcall(function()
                         local root=rootOf(player)
@@ -1548,7 +1784,7 @@ local function buildProgress()
                 status.Text=runningText(); status.TextColor3=C.green
                 currentNote.Text="Last destination: —"
                 say("NPC Zone Cycle enabled")
-                task.spawn(function()
+                lifecycle.spawn(function()
                     while alive and npcCycleActive and revision==token do
                         local ok,err=pcall(function()
                             if returnEnabled then stopCycle("Stopped: Return on Death active"); return end
@@ -1811,7 +2047,7 @@ local function buildProgress()
     connect(avatar.Activated,function() switch("Home") end)
     local back=button(quickPage,"Back",function() switch(previous) end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,34),LayoutOrder=2})
     capture(); render()
-    task.spawn(function()
+    lifecycle.spawn(function()
         while alive and gui.Parent do
             task.wait(1)
             if alive and gui.Parent then capture(); updateDeltas(); render() end
@@ -1822,7 +2058,7 @@ buildProgress()
 end
 
 -- Hub uptime is independent of fixation, pause and window visibility.
-task.spawn(function()
+lifecycle.spawn(function()
     while alive and gui.Parent do
         uptimeLabel.Text="Up "..statAPI.time(time()-hubStarted)
         task.wait(1)
@@ -1845,8 +2081,11 @@ local credit=page("Credit","Original script credits")
 section(credit,"Owners")
 -- Combat controls for the authorized test environment. Uses the supplied ability protocol.
 do
-    local combat=page("Combat","Fixed-position Sphere Punch and zone-based Soul Attack.")
-    local sphere=section(combat,"Sphere Punch")
+    local combat=page("Combat","Zone-based Soul Attack. Sphere Punch controls are in NPC Stack.")
+    local sphere=section(pages["NPC Farm"],"Sphere Punch")
+    sphere.LayoutOrder=3
+    local sphereLink=section(combat,"Sphere Punch")
+    button(sphereLink,"Open NPC Stack / Auto Sphere",function() switch("NPC Farm") end)
     local chosenPosition=nil
     local selecting=false
     local sphereEnabled=false
@@ -1855,13 +2094,13 @@ do
     local sphereStatus=text(sphere,"Status: OFF",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
     local chooseButton,setSphere
     local function cancelSelection()
-        selecting=false; chooseButton.Text="Choose position"
+        selecting=false; chooseButton.Text="Choose location"
     end
     local function stopSphere(message)
         sphereEnabled=false; sphereRevision=sphereRevision+1
         setSphere(false); sphereStatus.Text="Status: "..(message or "OFF")
     end
-    chooseButton=button(sphere,"Choose position",function()
+    chooseButton=button(sphere,"Choose location",function()
         if selecting then cancelSelection(); say("Position selection cancelled"); return end
         selecting=true; chooseButton.Text="Click in the world (Esc to cancel)"
         say("Click a point in the 3D world")
@@ -1886,7 +2125,7 @@ do
         if not chosenPosition then stopSphere("Choose a position first"); return end
         sphereRevision=sphereRevision+1; local revision=sphereRevision
         sphereEnabled=true
-        task.spawn(function()
+        lifecycle.spawn(function()
             while alive and sphereEnabled and sphereRevision==revision do
                 local ok,err=pcall(function()
                     if selecting then sphereStatus.Text="Status: selecting position"; return end
@@ -1960,7 +2199,7 @@ do
         if not on then stopSoul(); return end
         soulRevision=soulRevision+1; local revision=soulRevision
         soulEnabled=true; lastRefresh=-math.huge
-        task.spawn(function()
+        lifecycle.spawn(function()
             while alive and soulEnabled and soulRevision==revision do
                 local ok,err=pcall(processSoul)
                 if not ok then stopSoul("Error"); say("PP AutoKill: "..tostring(err)); break end
@@ -2025,7 +2264,7 @@ do
         table.sort(names); featureLabel.Text=#names>0 and table.concat(names,", ") or "None"
     end
     renderHome()
-    task.spawn(function() while alive and gui.Parent do task.wait(1); if alive and gui.Parent then renderHome() end end end)
+    lifecycle.spawn(function() while alive and gui.Parent do task.wait(1); if alive and gui.Parent then renderHome() end end end)
 end
 
 ;(function()
@@ -2069,12 +2308,26 @@ local packs=section(economy,"Crafting prices")
 local packRows={}; for i=1,10 do packRows[i]=pairLabel(packs,"Pack "..i) end
 local guide=page("Training Guide","Zone number and required stat. Displayed configuration, not a guarantee of survival.")
 local guideRows={}
-for _,k in ipairs({"FS","BT","PP"}) do
-    local sec=section(guide,k..(k=="BT" and " zones (no chains)" or " zones")); guideRows[k]={}
+local btGuide=section(guide,"BT zone requirements")
+do
+    local labels={"Zone","No chain","Chain I","Chain II","Chain III","Chain IV"}
+    local function tableRow(values,header)
+        local r=create("Frame",btGuide,{BackgroundColor3=header and C.border or C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,28)}); corner(r,4)
+        for j,v in ipairs(values) do
+            local start=j==1 and 0 or .10+(j-2)*.18
+            text(r,v,11,{Position=UDim2.new(start,4,0,0),Size=UDim2.new(j==1 and .10 or .18,-8,1,0),TextXAlignment=j==1 and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,TextColor3=header and C.dim or C.text,TextTruncate=Enum.TextTruncate.AtEnd})
+        end
+    end
+    tableRow(labels,true)
+    for i=1,8 do local vals={tostring(i)}; for _,col in ipairs(trainingDisplay.bt) do vals[#vals+1]=statAPI.format(col[i]) end; tableRow(vals,false) end
+    text(btGuide,"No chain = base reference. Existing indefinite-training policy is 4x; Chain I–IV = supplied thresholds.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,33)})
+end
+for _,k in ipairs({"FS","PP"}) do
+    local sec=section(guide,k.." zones"); guideRows[k]={}
     local count=({FS=5,BT=8,PP=10})[k]
     for i=1,count do guideRows[k][i]=pairLabel(sec,"Zone "..i) end
 end
-local guideFallback={BT={100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}}
+local guideFallback={FS=trainingDisplay.fsZones,PP={1e6,1e9,1e12,1e15,1e17,1e19,1e21,2.5e23,6e25,1.5e28}}
 text(guide,"(ref) = supplied base-zone reference, not a verified survival requirement.",11,{TextColor3=C.dim,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,26),TextWrapped=true})
 local weightSec=section(guide,"FS weights")
 local fsRows={}; local fallbackReq={3e14,3e16,3e18,3e20,3e22,3e24,3e26}
@@ -2147,12 +2400,12 @@ local chainChoice,fsChoice=nil,nil
 local chainButton,fsButton
 local function tierText(v) return v==nil and "Auto" or (v==0 and "None" or tostring(v)) end
 local function cycle(v,n) if v==nil then return 0 elseif v<n then return v+1 else return nil end end
-local function maxTier(key) local t=getTable(dataModule and dataModule[key]); return #t end
+local function maxTier(key) return key=="BT_Weight" and 4 or 7 end
 chainButton=button(plannerPanel,"Chains: Auto",function()
-    chainChoice=cycle(chainChoice,maxTier("BT_Weight")); chainButton.Text="Chains: "..tierText(chainChoice)
+    chainChoice=cycle(chainChoice,maxTier("BT_Weight")); chainButton.Text="Chains: "..tierText(chainChoice); if chainChoice~=nil then trainingDisplay.chain=chainChoice; trainingDisplay.sync(); redraw() end
 end)
 fsButton=button(plannerPanel,"FS weight: Auto",function()
-    fsChoice=cycle(fsChoice,maxTier("FS_Weight")); fsButton.Text="FS weight: "..tierText(fsChoice)
+    fsChoice=cycle(fsChoice,maxTier("FS_Weight")); fsButton.Text="FS weight: "..tierText(fsChoice); if fsChoice~=nil then trainingDisplay.weight=fsChoice; trainingDisplay.sync(); redraw() end
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
 local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
@@ -2217,17 +2470,18 @@ local function renderMonitors()
     end
     for i,l in ipairs(fsRows) do
         local entry=getTable(dataModule and dataModule.FS_Weight)[i]; local req=getTable(entry and entry.Req)
+        if type(req.FistStrength)=="number" and trainingDisplay.fsWeights[i]~=req.FistStrength then trainingDisplay.fsWeights[i]=req.FistStrength; if trainingDisplay.weight==i then redraw() end end
         l.Text=amount(req.FistStrength or fallbackReq[i]).." FS"..(type(req.MainQuest)=="number" and req.MainQuest>0 and (" | Q"..req.MainQuest) or "")..(entry and "" or " (ref)")
     end
 end
 -- Only access the existing client modules once game initialization is visible.
 -- If not exposed in this environment, fall back to UI data or unknown.
-task.spawn(function()
+lifecycle.spawn(function()
     local attempted=false
     while alive and gui.Parent do
         if not attempted and Rep:FindFirstChild("Modules") and getData() and type(getData().FistStrength)=="number" then
             attempted=true
-            task.spawn(function()
+            lifecycle.spawn(function()
                 local modules=Rep:FindFirstChild("Modules")
                 if not modules then return end
                 local function safeRequire(name) local m=modules:FindFirstChild(name); if m and m:IsA("ModuleScript") then local ok,v=pcall(require,m); if ok and type(v)=="table" then return v end end end
@@ -2241,10 +2495,534 @@ task.spawn(function()
 end)
 end)()
 
+if not loading(70,"Building analytics…") then return end
+-- V2 read-only dashboard, leaderboard index and analytics. Gameplay handlers above are unchanged.
+;(function()
+local sections={
+    {"Training", "Training center", {{"Auto","Auto Train / progress"},{"Farm & Teleports","Training zones"},{"Training Actions","Training actions"},{"Training Guide","Training guide"},{"Zone Editor","Zone editor"},{"Return on Death","Return on death"}}},
+    {"NPC", "NPC center", {{"NPC Farm","NPC Stack"},{"NPC Zone Cycle","Zone cycle"},{"NPC Spawns","NPC locations"},{"Combat","Combat / PP AutoKill"}}},
+    {"Statistics", "Statistics & analytics", {{"Stats","Manual fixation / gains"},{"Economy","Economy & upgrades"},{"Rank History","Ranking history"}}},
+    {"Profile Stats", "Profile sections", {{"Equipment","Equipment & bonuses"},{"Collections","Collections"},{"Leaderboards","Global rankings"},{"Rank History","Ranking history"}}},
+    {"Settings", "Tools & configuration", {{"Misc","Utilities"},{"Configuration","Location configuration"},{"Console","Diagnostics"},{"Credit","About"},{"ESP","Visual overlay settings"}}}
+}
+local searchEntries={{"Home","Home"},{"Leaderboards","Leaderboards / player search"},{"Training","Training"},{"NPC","NPC"},{"Statistics","Statistics"},{"Profile Stats","Profile"},{"Settings","Settings"},{"Players","Player List"},{"Mini Monitor","Mini monitor"}}
+local cfg={sample=5,board=15,retention=24,persist=false,bar=true,homeRanks=true,homeProgress=true,favorites={"Training","Leaderboards","Statistics"}}
+local path="NachoHub_Analytics_"..tostring(game.PlaceId).."_"..tostring(player.UserId)..".json"
+local historyPath=path..".history"
+local history,rankHistory={},{}
+local dirty=false
+local function readJSON(p)
+    if type(readfile)~="function" then return nil end
+    local ok,value=pcall(function() return Http:JSONDecode(readfile(p)) end)
+    return ok and type(value)=="table" and value or nil
+end
+local function writeJSON(p,v)
+    if type(writefile)~="function" then return false end
+    return pcall(function() writefile(p,Http:JSONEncode(v)) end)
+end
+local function clampNumber(v,lo,hi,default)
+    local n=tonumber(v); if not n or n~=n or math.abs(n)==math.huge then return default end
+    return math.clamp(n,lo,hi)
+end
+local stored=readJSON(path)
+if stored then
+    cfg.sample=clampNumber(stored.sample,1,60,5); cfg.board=clampNumber(stored.board,5,120,15)
+    cfg.retention=clampNumber(stored.retention,1,168,24); cfg.persist=stored.persist==true; cfg.bar=stored.bar~=false; cfg.homeRanks=stored.homeRanks~=false; cfg.homeProgress=stored.homeProgress~=false
+    if type(stored.favorites)=="table" then cfg.favorites=stored.favorites end
+end
+if cfg.persist then
+    local old=readJSON(historyPath)
+    if old then
+        local function restore(input,output,keys)
+            if type(input)~="table" then return end
+            for i=math.max(1,#input-19999),#input do
+                local p=input[i]
+                if type(p)=="table" and type(p.t)=="number" and p.t>=os.time()-cfg.retention*3600 and p.t<=os.time() and type(p.v)=="table" then
+                    local point={t=p.t,v={}}
+                    for _,k in ipairs(keys) do local n=p.v[k]; if type(n)=="number" and statAPI.finite(n) then point.v[k]=n end end
+                    output[#output+1]=point
+                end
+            end
+            table.sort(output,function(a,b) return a.t<b.t end)
+        end
+        restore(old.stats,history,{"FS","BT","PP","TP","MS","JF","Shards"})
+        restore(old.ranks,rankHistory,{"TP","FS","BT","Heroes","Villains"})
+    end
+end
+local function saveCfg() return writeJSON(path,cfg) end
+local function saveHistory()
+    if cfg.persist and dirty and writeJSON(historyPath,{stats=history,ranks=rankHistory}) then dirty=false end
+end
+local function prune(list,limit)
+    local cutoff=os.time()-cfg.retention*3600
+    local first=1
+    while first<=#list and (list[first].t<cutoff or #list-first+1>limit) do first=first+1 end
+    if first>1 then local count=#list-first+1; table.move(list,first,#list,1); for i=count+1,#list do list[i]=nil end end
+end
+local function fmt(n) return type(n)=="number" and statAPI.finite(n) and statAPI.format(n) or "—" end
+local function liveStats()
+    local d=statAPI.readMonitor(); local result={}
+    for k,key in pairs({FS="FSTxt",BT="BTTxt",PP="PPTxt",MS="MSTxt",JF="JFTxt",Shards="ShardAmount_Txt"}) do local x=d[key]; if x then result[k]=x.number end end
+    if result.FS and result.BT and result.PP then result.TP=statAPI.finite(result.FS+result.BT+result.PP) end
+    return result
+end
+local function append(list,values,cap)
+    if not next(values) and list~=rankHistory then return end
+    local t=os.time(); local last=list[#list]
+    if last and last.t==t then last.v=values else list[#list+1]={t=t,v=values} end
+    prune(list,cap); dirty=true
+end
+-- Main category landing pages preserve each original page object and its callbacks.
+for _,entry in ipairs(sections) do
+    local id,desc,links=entry[1],entry[2],entry[3]
+    local p=pages[id] or page(id,desc)
+    local panel=section(p,desc); panel.LayoutOrder=0
+    for i=1,#links,2 do
+        local r,sz=row(panel,2)
+        for j=i,math.min(i+1,#links) do
+            local target,label=links[j][1],links[j][2]
+            button(r,label,function() switch(target) end,{Size=sz,TextSize=12,LayoutOrder=j})
+            searchEntries[#searchEntries+1]={target,label}
+        end
+    end
+end
+local backLinks={}
+for _,entry in ipairs(sections) do
+    for _,link in ipairs(entry[3]) do if link[1]~="Leaderboards" and link[1]~="Rank History" then backLinks[link[1]]=entry[1] end end
+end
+for target,parent in pairs(backLinks) do
+    if pages[target] then local b=button(pages[target],"< "..(parent=="Profile Stats" and "Profile" or parent),function() switch(parent) end,{Size=UDim2.fromOffset(PAGE_MIN_WIDTH,29),LayoutOrder=0,TextSize=12}); b.TextXAlignment=Enum.TextXAlignment.Left end
+end
+-- Home search, favorites and persistent mini page.
+local home=pages.Home
+local shortcuts=section(home,"Quick access"); shortcuts.LayoutOrder=0
+local query=field(shortcuts,"Search pages / functions…","")
+local results=create("Frame",shortcuts,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}); layout(results,4)
+local favPanel=section(home,"Favorites"); favPanel.LayoutOrder=0
+local favBody=create("Frame",favPanel,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}); layout(favBody,4)
+local function rebuildFavorites()
+    favBody:ClearAllChildren(); layout(favBody,4)
+    local seen={}; local valid={}
+    for _,id in ipairs(cfg.favorites) do
+        if type(id)=="string" and pages[id] and not seen[id] then
+            seen[id]=true; valid[#valid+1]=id
+            local r,sz=row(favBody,2)
+            button(r,id=="Profile Stats" and "Profile" or id,function() switch(id) end,{Size=sz})
+            button(r,"Unpin",function() local i=table.find(cfg.favorites,id); if i then table.remove(cfg.favorites,i) end; saveCfg(); rebuildFavorites() end,{Size=sz})
+        end
+    end
+    cfg.favorites=valid
+end
+local function searchPages()
+    results:ClearAllChildren(); layout(results,4)
+    local q=query.Text:lower():match("^%s*(.-)%s*$")
+    if q=="" then return end
+    local count=0; local seen={}
+    for _,entry in ipairs(searchEntries) do
+        local id,label=entry[1],entry[2]
+        if not seen[id] and pages[id] and (id.." "..label):lower():find(q,1,true) then
+            seen[id]=true; count=count+1
+            local r,sz=row(results,2)
+            button(r,label,function() switch(id) end,{Size=sz,TextSize=12})
+            button(r,"Pin",function() if not table.find(cfg.favorites,id) then cfg.favorites[#cfg.favorites+1]=id; saveCfg(); rebuildFavorites() end end,{Size=sz,TextSize=12})
+            if count>=12 then break end
+        end
+    end
+    if count==0 then text(results,"No matching pages",12,{TextColor3=C.dim}) end
+end
+connect(query:GetPropertyChangedSignal("Text"),searchPages)
+local miniPage=page("Mini Monitor","Live personal statistics. Detach this tab for a separate window.")
+for _,obj in ipairs(miniPage:GetChildren()) do if obj:IsA("TextLabel") and obj.LayoutOrder<0 then obj:Destroy() elseif obj:IsA("UIPadding") then obj.PaddingTop=UDim.new(0,4); obj.PaddingBottom=UDim.new(0,4); obj.PaddingLeft=UDim.new(0,4); obj.PaddingRight=UDim.new(0,4) end end
+local miniSec=section(miniPage,"Live stats")
+for _,obj in ipairs(miniSec:GetChildren()) do if obj:IsA("UIListLayout") then obj.Padding=UDim.new(0,4) elseif obj:IsA("UIPadding") then obj.PaddingTop=UDim.new(0,6); obj.PaddingBottom=UDim.new(0,6) end end
+local miniStats=text(miniSec,"Waiting for client data",14,{TextWrapped=true,Size=UDim2.new(1,0,0,54)})
+local miniRank=text(miniSec,"Rank: —",12,{TextColor3=C.dim})
+local miniProg=text(miniSec,"Next zone: —",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,40)})
+local miniBar=create("Frame",miniSec,{Size=UDim2.new(1,0,0,6),BackgroundColor3=C.border,BorderSizePixel=0}); corner(miniBar,3)
+local miniFill=create("Frame",miniBar,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.green,BorderSizePixel=0}); corner(miniFill,3)
+local homeProgress=section(home,"Progression"); homeProgress.LayoutOrder=1; homeProgress.Visible=cfg.homeProgress
+local homeProg=text(homeProgress,"Waiting for PP",13,{TextWrapped=true,Size=UDim2.new(1,0,0,36)})
+local hpBar=create("Frame",homeProgress,{Size=UDim2.new(1,0,0,6),BackgroundColor3=C.border,BorderSizePixel=0}); corner(hpBar,3)
+local hpFill=create("Frame",hpBar,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.green,BorderSizePixel=0}); corner(hpFill,3)
+button(shortcuts,"Open Mini Monitor in separate window",function() if browser then browser.detach("Mini Monitor") end end)
+local strip=text(header,"FS —   |   BT —   |   PP —",11,{Position=UDim2.new(1,-550,0,0),Size=UDim2.fromOffset(392,43),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right,TextTruncate=Enum.TextTruncate.AtEnd})
+local function updateStrip() strip.Visible=cfg.bar and main.AbsoluteSize.X>=760 end
+connect(main:GetPropertyChangedSignal("AbsoluteSize"),updateStrip); updateStrip()
+-- Board index: keep actual slot number, never substitute missing entries with zero.
+local boards={
+    {"TP","Total Power","TotalPowerLeaderBoardPart"},
+    {"FS","Fist Strength","FistStrengthLeaderBoardPart"},
+    {"BT","Body Toughness","BodyToughnessLeaderBoardPart"},
+    {"Heroes","Heroes (+REP)","SuperHeroREPLeaderBoardPart"},
+    {"Villains","Villains (-REP)","SuperVillainREPLeaderBoardPart"}
+}
+local function labelText(o)
+    if not o or not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then return nil end
+    local s=o.Text
+    if o.RichText then s=s:gsub("<[^>]+>","") end
+    s=s:match("^%s*(.-)%s*$")
+    return s~="" and s or nil
+end
+local function nameKey(s,rank)
+    if type(s)~="string" then return nil end
+    s=s:gsub("\194\160"," "):match("^%s*(.-)%s*$")
+    -- The board prints e.g. "1) c0r_3e". Slot number, not the label, is the rank.
+    local prefix,rest=s:match("^#?%s*(%d+)%s*[%).:%-]%s*(.*)$")
+    if not prefix then prefix,rest=s:match("^#(%d+)%s+(.*)$") end
+    if prefix then
+        if tonumber(prefix)~=rank then return nil end
+        s=rest
+    end
+    s=s:match("^%s*(.-)%s*$"):gsub("^@","")
+    local key=s:lower()
+    if s=="" or s=="-" or s=="—" or key=="loading" or key=="loading..." or key=="n/a" or key=="empty" then return nil end
+    return key,s
+end
+local function boardScore(s,k)
+    if type(s)~="string" then return nil end
+    s=s:gsub("\194\160"," "):gsub("−","-"):match("^%s*(.-)%s*$")
+    local n=statAPI.parse(s)
+    if n~=nil then return n end
+    -- Keep the strict shared stat parser unchanged; strip only known board units.
+    local units=({BT={"bt","body toughness"},FS={"fs","fist strength"},TP={"tp","total power","power"},Heroes={"rep","+rep","reputation","hero rep","heroes rep","hero reputation"},Villains={"rep","-rep","reputation","villain rep","villains rep","villain reputation"}})[k] or {}
+    local lower=s:lower()
+    for _,unit in ipairs(units) do
+        if lower:sub(-#unit)==unit then
+            local token=s:sub(1,#s-#unit)
+            if token:match("%s$") then
+                n=statAPI.parse(token:match("^%s*(.-)%s*$"))
+                if n~=nil then return n end
+            end
+        end
+    end
+    return nil
+end
+local function estimatePP(fs,bt,tp)
+    if type(fs)~="number" or type(bt)~="number" or type(tp)~="number" or fs<0 or bt<0 or tp<0 then return nil end
+    local n=statAPI.finite(tp-fs-bt)
+    if n and n>=0 then return n end
+end
+local index,slots,availability={},{},{}
+local selfKey=player.Name:lower()
+local lastScan=nil
+local function collectBoards()
+    local root=workspace:FindFirstChild("Leaderboards")
+    local newIndex,newSlots,newAvailability={},{},{}
+    local ambiguous={}
+    for _,board in ipairs(boards) do
+        local k=board[1]; local part=root and root:FindFirstChild(board[3]); local surface=part and part:FindFirstChild("SurfaceGui"); local sf=surface and surface:FindFirstChild("ScrollingFrame")
+        local list={}; newSlots[k]=list
+        local counts,paired,rejected=0,0,0
+        local example
+        if sf then
+            local seen={}
+            for i=1,100 do
+                local rawName=labelText(sf:FindFirstChild("Name"..i)); local score=labelText(sf:FindFirstChild("Score"..i)); local key,cleanName=nameKey(rawName,i)
+                if rawName and score then
+                    paired=paired+1
+                    local value=boardScore(score,k)
+                    if key and value~=nil then
+                        counts=counts+1; list[#list+1]={rank=i,key=key,name=cleanName,value=value,raw=score}
+                        if seen[key] then ambiguous[key]=true end; seen[key]=true
+                        local r=newIndex[key] or {name=cleanName,values={},ranks={},raw={}}
+                        newIndex[key]=r; r.values[k]=value; r.ranks[k]=i; r.raw[k]=score
+                    else
+                        rejected=rejected+1
+                        if not example then example="#"..i..": "..rawName.." | "..score end
+                    end
+                end
+            end
+        end
+        newAvailability[k]={available=sf~=nil,count=counts,paired=paired,rejected=rejected,example=example}
+    end
+    for key,r in pairs(newIndex) do
+        r.ambiguous=ambiguous[key]==true
+        if not r.ambiguous then r.values.PP=estimatePP(r.values.FS,r.values.BT,r.values.TP) end
+    end
+    index,slots,availability=newIndex,newSlots,newAvailability; lastScan=os.time()
+    local me=index[selfKey]; local ranks={}
+    if me and not me.ambiguous then for k,v in pairs(me.ranks) do ranks[k]=v end end
+    append(rankHistory,ranks,10000)
+end
+local boardPage=page("Leaderboards","Read the five visible Top 100 boards. PP is estimated as TP - FS - BT (MS/JF excluded).")
+local controls=section(boardPage,"Global rankings")
+local boardKey="TP"; local search=field(controls,"Search player name…","")
+local br,bz=row(controls,5); local boardButtons={}
+local pageIndex=1; local pageSize=20; local selectedKey=nil
+local status=text(controls,"Waiting for leaderboard data",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,64)})
+local listSec=section(boardPage,"Top 100 — choose a player for details")
+local tableFrame=create("Frame",listSec,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y}); layout(tableFrame,3)
+local pag,pz=row(listSec,3); local pageNote=text(pag,"1 / 1",12,{Size=pz,TextXAlignment=Enum.TextXAlignment.Center})
+local detail=section(boardPage,"Player details")
+local detailTitle=text(detail,"Select a player",16,{Font=Enum.Font.GothamBold})
+local detailStats=text(detail,"—",13,{TextWrapped=true,Size=UDim2.new(1,0,0,58)})
+local comparison=text(detail,"Compare with my stats: —",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
+local detailRanks={}
+for _,b in ipairs(boards) do detailRanks[b[1]]=text(detail,b[2]..": —",12) end
+local dist=create("Frame",detail,{Size=UDim2.new(1,0,0,12),BackgroundColor3=C.border,BorderSizePixel=0,ClipsDescendants=true}); corner(dist,4)
+local distParts={}
+for i,k in ipairs({"FS","BT","PP"}) do distParts[i]=create("Frame",dist,{BackgroundColor3=({rgb(225,119,119),rgb(85,183,141),rgb(168,139,219)})[i],BorderSizePixel=0,Size=UDim2.fromScale(0,1)}) end
+local function showDetails(key)
+    selectedKey=key; local r=index[key]
+    detailTitle.Text=r and r.name or "Select a player"
+    local v=r and not r.ambiguous and r.values or {}
+    detailStats.Text="FS: "..fmt(v.FS).."  |  BT: "..fmt(v.BT).."  |  PP: "..(v.PP~=nil and "≈"..fmt(v.PP) or "—").."\nTP: "..fmt(v.TP)..(r and r.ambiguous and " | Duplicate name: merge disabled" or "")
+    local mine=liveStats(); local diff={}
+    for _,k in ipairs({"FS","BT","PP","TP"}) do if mine[k]~=nil and v[k]~=nil then local d=v[k]-mine[k]; diff[#diff+1]=k.." "..(d>=0 and "+" or "")..fmt(d) end end
+    comparison.Text="Compared with you: "..(#diff>0 and table.concat(diff,"  |  ") or "—")
+    local pos=0
+    for i,k in ipairs({"FS","BT","PP"}) do local ratio=v.PP~=nil and v.TP and v.TP>0 and math.clamp(v[k]/v.TP,0,1) or 0; distParts[i].Position=UDim2.fromScale(pos,0); distParts[i].Size=UDim2.fromScale(ratio,1); pos=pos+ratio end
+    for _,b in ipairs(boards) do local k=b[1]; detailRanks[k].Text=b[2]..": "..(r and not r.ambiguous and r.ranks[k] and ("#"..r.ranks[k].."  |  "..(r.raw[k] or "—")) or "—") end
+end
+local function tableLine(values,callback,head)
+    local line=create("Frame",tableFrame,{BackgroundColor3=head and C.side or C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,30)}); corner(line,4)
+    local widths={.075,.275,.155,.155,.155,.185}; local x=0
+    for i,v in ipairs(values) do
+        local props={Position=UDim2.new(x,3,0,0),Size=UDim2.new(widths[i],-6,1,0),TextSize=11,TextTruncate=Enum.TextTruncate.AtEnd,TextXAlignment=i>2 and Enum.TextXAlignment.Right or Enum.TextXAlignment.Left,TextColor3=head and C.dim or C.text,AutoLocalize=false}
+        if i==2 and callback then props.BackgroundTransparency=1; button(line,v,callback,props) else text(line,v,11,props) end
+        x=x+widths[i]
+    end
+end
+local function renderBoard()
+    if not tableFrame.Parent then return end
+    local filter=search.Text:lower(); local matches={}
+    for _,slot in ipairs(slots[boardKey] or {}) do if slot.name:lower():find(filter,1,true) then matches[#matches+1]=slot end end
+    local maxPage=math.max(1,math.ceil(#matches/pageSize)); pageIndex=math.clamp(pageIndex,1,maxPage)
+    tableFrame:ClearAllChildren(); layout(tableFrame,3)
+    tableLine({"#","Player","FS","BT","PP*",(boardKey=="Heroes" or boardKey=="Villains") and "REP" or "TP"},nil,true)
+    for i=(pageIndex-1)*pageSize+1,math.min(pageIndex*pageSize,#matches) do
+        local slot=matches[i]; local r=index[slot.key]; local v=r and not r.ambiguous and r.values or {}
+        local fs=boardKey=="FS" and slot.raw or fmt(v.FS); local bt=boardKey=="BT" and slot.raw or fmt(v.BT)
+        local last=boardKey=="TP" or boardKey=="Heroes" or boardKey=="Villains"
+        tableLine({tostring(slot.rank),slot.name,fs,bt,v.PP~=nil and "≈"..fmt(v.PP) or "—",last and slot.raw or fmt(v.TP)},function() showDetails(slot.key) end,false)
+    end
+    if #matches==0 then text(tableFrame,"No readable entries / no matches",12,{TextColor3=C.dim}) end
+    pageNote.Text=pageIndex.." / "..maxPage
+    local a=availability[boardKey]
+    status.Text=(a and a.available and (a.count.." / 100 readable | "..#matches.." matches") or "Board not loaded")..(lastScan and (" | Scan "..os.date("%H:%M:%S",lastScan)) or "")
+    if a and a.available then
+        status.Text=status.Text.."\nText pairs: "..a.paired.." | Rejected: "..a.rejected
+        if a.example then status.Text=status.Text.."\nExample: "..a.example end
+    end
+    for k,b in pairs(boardButtons) do b.TextColor3=k==boardKey and C.green or C.dim end
+    if selectedKey then showDetails(selectedKey) end
+end
+for i,b in ipairs(boards) do local k=b[1]; boardButtons[k]=button(br,k,function() boardKey=k; pageIndex=1; renderBoard() end,{Size=bz,LayoutOrder=i,TextSize=11}) end
+button(pag,"Previous",function() pageIndex=pageIndex-1; renderBoard() end,{Size=pz,LayoutOrder=0}); pageNote.LayoutOrder=1
+button(pag,"Next",function() pageIndex=pageIndex+1; renderBoard() end,{Size=pz,LayoutOrder=2})
+connect(search:GetPropertyChangedSignal("Text"),function() pageIndex=1; renderBoard() end)
+button(controls,"Refresh now",function() collectBoards(); renderBoard() end)
+text(controls,"Rank prefixes and board units are removed for matching. Duplicate names are not merged. Missing values = —. PP* is an estimate from displayed scores.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
+-- Personal ranks; no rank is inferred for absent or unstreamed data.
+local profile=section(pages["Profile Stats"],"My leaderboard positions"); profile.LayoutOrder=0
+local homeRanks=section(home,"My leaderboard positions"); homeRanks.LayoutOrder=3; homeRanks.Visible=cfg.homeRanks
+local rankLabels,homeRankLabels={},{}
+for _,b in ipairs(boards) do local k=b[1]; rankLabels[k]=text(profile,b[2]..": —",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)}); homeRankLabels[k]=text(homeRanks,b[2]..": —",12) end
+local function renderRanks()
+    local mine=liveStats()
+    local me=index[selfKey]; if me and me.ambiguous then me=nil end
+    for _,b in ipairs(boards) do
+        local k=b[1]; local a=availability[k]; local rank=me and me.ranks[k]; local value=me and me.raw[k]
+        local base=rank and ("#"..rank.." | "..value) or (a and a.count==100 and "Not in Top 100" or "Not found / incomplete")
+        local extra=""
+        if not rank and a and a.count==100 and mine[k]~=nil then
+            local cutoff=(slots[k] or {})[100]; if cutoff and cutoff.rank==100 then extra=" | To Top 100 (approx): "..fmt(math.max(0,cutoff.value-mine[k])) end
+        end
+        if rank then
+            local initial
+            for _,p in ipairs(rankHistory) do if p.v[k] then initial=p.v[k]; break end end
+            if initial then extra=" | Change: "..string.format("%+d",initial-rank) end
+            local prev
+            for _,slot in ipairs(slots[k] or {}) do if slot.rank==rank-1 then prev=slot.value; break end end
+            if prev and k~="Villains" then extra=extra.." | To previous: "..fmt(math.max(0,prev-me.values[k])) end
+            if prev and k=="Villains" then extra=extra.." | Score gap: "..fmt(math.abs(prev-me.values[k])) end
+        end
+        rankLabels[k].Text=b[2]..": "..base..extra; homeRankLabels[k].Text=b[2]..": "..base
+    end
+    miniRank.Text="TP leaderboard: "..(me and me.ranks.TP and ("#"..me.ranks.TP) or "—")
+end
+-- Continuous analytics with separately configurable sampling and scan rates.
+local function makeChart(p,title,keys,list,isRank)
+    local sec=section(p,title); sec.LayoutOrder=1
+    local selected=keys[1]; local range=3600; local mode="Total"
+    local choices,sz=row(sec,#keys); local keyButtons={}
+    local rangeRow,rz=row(sec,6); local rangeButtons={}; local ranges={600,1800,3600,21600,86400,604800}
+    local summary=text(sec,"Waiting for samples",13,{TextWrapped=true,Size=UDim2.new(1,0,0,54)})
+    local plot=create("Frame",sec,{BackgroundColor3=C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,220),ClipsDescendants=true}); corner(plot,6)
+    local canvas=create("Frame",plot,{BackgroundTransparency=1,Position=UDim2.fromOffset(78,12),Size=UDim2.new(1,-94,1,-40),ClipsDescendants=true})
+    local yLabels={}
+    for i=0,4 do
+        create("Frame",canvas,{BackgroundColor3=C.border,BorderSizePixel=0,Position=UDim2.fromScale(0,i/4),Size=UDim2.new(1,0,0,1)})
+        yLabels[i+1]=text(plot,"—",10,{Position=UDim2.new(0,3,i/4,4-40*i/4),Size=UDim2.fromOffset(70,18),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right})
+    end
+    local lines=create("Frame",canvas,{BackgroundTransparency=1,Size=UDim2.fromScale(1,1)})
+    local xl=text(plot,"—",10,{Position=UDim2.new(0,78,1,-22),Size=UDim2.fromOffset(100,20),TextColor3=C.dim})
+    local xr=text(plot,"—",10,{Position=UDim2.new(1,-110,1,-22),Size=UDim2.fromOffset(100,20),TextColor3=C.dim,TextXAlignment=Enum.TextXAlignment.Right})
+    local function draw()
+        lines:ClearAllChildren(); local points={}; local now=os.time(); local previous
+        for _,sample in ipairs(list) do
+            local v=sample.v[selected]
+            if sample.t>=now-range then
+                local value=v
+                if not isRank and mode=="Gain/min" then value=v and previous and sample.t>previous.t and (v-previous.v)*60/(sample.t-previous.t) or nil end
+                points[#points+1]={t=sample.t,v=value,raw=v}
+            end
+            previous=v and {t=sample.t,v=v} or nil
+        end
+        local lo,hi=math.huge,-math.huge; local first,last,best
+        for _,pt in ipairs(points) do if pt.v~=nil then lo=math.min(lo,pt.v); hi=math.max(hi,pt.v) end; if pt.raw~=nil then first=first or pt; last=pt; best=math.min(best or pt.raw,pt.raw) end end
+        if not first or lo==math.huge then summary.Text="Waiting for readable samples"; for _,l in ipairs(yLabels) do l.Text="—" end; xl.Text="—"; xr.Text="—"; return end
+        if isRank then summary.Text="Current: #"..last.raw.." | Start: #"..first.raw.." | Best: #"..best.." | Change: "..string.format("%+d",first.raw-last.raw)
+        else local delta=last.raw-first.raw; local span=last.t-first.t; summary.Text="Current: "..fmt(last.raw).." | Gain: "..fmt(delta).."\nAverage / min: "..(span>0 and fmt(delta*60/span) or "—").." | Average / hour: "..(span>0 and fmt(delta*3600/span) or "—") end
+        if lo==hi then local pad=math.max(1,math.abs(lo)*.01); lo=lo-pad; hi=hi+pad end
+        if isRank then lo=math.max(1,lo); hi=math.max(lo+1,hi) end
+        for i=0,4 do local val=isRank and lo+(hi-lo)*i/4 or hi-(hi-lo)*i/4; yLabels[i+1].Text=isRank and ("#"..math.floor(val+.5)) or fmt(val) end
+        local width,height=canvas.AbsoluteSize.X,canvas.AbsoluteSize.Y; if width<2 or height<2 then return end
+        local start=math.max(now-range,points[1].t); local span=math.max(1,now-start)
+        xl.Text=os.date("%H:%M",start); xr.Text=os.date("%H:%M",now)
+        local prev=nil; local stride=math.max(1,math.ceil(#points/140))
+        for i,pt in ipairs(points) do
+            if pt.v==nil then prev=nil
+            elseif i==1 or i==#points or i%stride==0 then
+                local x=math.clamp((pt.t-start)/span,0,1)*width; local y=(isRank and (pt.v-lo) or (hi-pt.v))/(hi-lo)*height
+                if prev then local dx,dy=x-prev.x,y-prev.y; local length=math.sqrt(dx*dx+dy*dy); if length>0 then create("Frame",lines,{AnchorPoint=Vector2.new(.5,.5),Position=UDim2.fromOffset((x+prev.x)/2,(y+prev.y)/2),Size=UDim2.fromOffset(length,2),Rotation=math.deg(math.atan2(dy,dx)),BackgroundColor3=C.green,BorderSizePixel=0}) end end
+                prev={x=x,y=y}
+            end
+        end
+    end
+    local function update()
+        for k,b in pairs(keyButtons) do b.TextColor3=k==selected and C.green or C.dim end
+        for k,b in pairs(rangeButtons) do b.TextColor3=k==range and C.green or C.dim end
+        draw()
+    end
+    for i,k in ipairs(keys) do keyButtons[k]=button(choices,k,function() selected=k; update() end,{Size=sz,LayoutOrder=i,TextSize=11}) end
+    for i,v in ipairs(ranges) do local captions={"10m","30m","1h","6h","24h","7d"}; rangeButtons[v]=button(rangeRow,captions[i],function() range=v; update() end,{Size=rz,LayoutOrder=i,TextSize=11}) end
+    if not isRank then local b; b=button(sec,"View: Total",function() mode=mode=="Total" and "Gain/min" or "Total"; b.Text="View: "..mode; update() end) end
+    connect(canvas:GetPropertyChangedSignal("AbsoluteSize"),draw); update(); return draw
+end
+local rankPage=page("Rank History","Your observed leaderboard ranks. Gaps represent unavailable data.")
+local drawStats=makeChart(pages.Statistics,"Growth & efficiency",{"FS","BT","PP","TP","MS","JF","Shards"},history,false)
+local drawRanks=makeChart(rankPage,"Ranking history",{"TP","FS","BT","Heroes","Villains"},rankHistory,true)
+local prefs=section(pages.Settings,"Analytics & refresh"); prefs.LayoutOrder=1
+local prefStatus=text(prefs,"Settings are separate from the old UI configuration.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
+local function persistPrefs() prefStatus.Text=saveCfg() and "Analytics settings saved" or "File saving unavailable; settings apply this session" end
+local function numberField(label,key,lo,hi)
+    text(prefs,label,12); local box=field(prefs,tostring(lo).."–"..tostring(hi),tostring(cfg[key])); connect(box.FocusLost,function()
+        cfg[key]=clampNumber(box.Text,lo,hi,cfg[key]); box.Text=tostring(cfg[key]); prune(history,20000); prune(rankHistory,10000); persistPrefs()
+    end)
+end
+numberField("Graph sample interval (seconds)","sample",1,60)
+numberField("Leaderboard scan interval (seconds)","board",5,120)
+numberField("History retention (hours, bounded to 20k stat / 10k rank samples)","retention",1,168)
+local persistBtn; persistBtn=button(prefs,"Save history: "..(cfg.persist and "ON" or "OFF"),function() cfg.persist=not cfg.persist; persistBtn.Text="Save history: "..(cfg.persist and "ON" or "OFF"); dirty=true; persistPrefs(); saveHistory() end)
+local barBtn; barBtn=button(prefs,"Header statistics: "..(cfg.bar and "ON" or "OFF"),function() cfg.bar=not cfg.bar; barBtn.Text="Header statistics: "..(cfg.bar and "ON" or "OFF"); updateStrip(); persistPrefs() end)
+local homeRanksBtn; homeRanksBtn=button(prefs,"Home ranks: "..(cfg.homeRanks and "ON" or "OFF"),function() cfg.homeRanks=not cfg.homeRanks; homeRanks.Visible=cfg.homeRanks; homeRanksBtn.Text="Home ranks: "..(cfg.homeRanks and "ON" or "OFF"); persistPrefs() end)
+local homeProgressBtn; homeProgressBtn=button(prefs,"Home progression: "..(cfg.homeProgress and "ON" or "OFF"),function() cfg.homeProgress=not cfg.homeProgress; homeProgress.Visible=cfg.homeProgress; homeProgressBtn.Text="Home progression: "..(cfg.homeProgress and "ON" or "OFF"); persistPrefs() end)
+local clearBtn; local confirmUntil=0; clearBtn=button(prefs,"Clear analytics history",function()
+    if os.clock()>confirmUntil then confirmUntil=os.clock()+5; clearBtn.Text="Click again within 5s to confirm"; return end
+    confirmUntil=0; clearBtn.Text="Clear analytics history"; table.clear(history); table.clear(rankHistory); dirty=true; if type(writefile)=="function" then writeJSON(historyPath,{stats={},ranks={}}) end; drawStats(); drawRanks()
+end)
+rebuildFavorites()
+local previousLive, lastGain={},{FS=0,BT=0,PP=0}
+local function progressFor(k,v)
+    local value=v[k]
+    if type(value)~="number" then return nil end
+    local best,nxt
+    if k=="BT" and trainingDisplay.chain>0 then
+        for i,req in ipairs(trainingDisplay.bt[trainingDisplay.chain+1]) do
+            local m={id="b"..i,training=req}
+            if byId(m.id) then if value>=req then best=m else nxt=m; break end end
+        end
+    else best,nxt=milestone(k.."Txt",value,"training") end
+    return {k=k,value=value,best=best,nxt=nxt,pct=nxt and math.clamp(value/nxt.training,0,1) or (best and 1 or 0)}
+end
+local function chooseProgress(v)
+    local records={}
+    for _,k in ipairs({"FS","BT","PP"}) do
+        if type(v[k])=="number" and type(previousLive[k])=="number" and v[k]>previousLive[k] then lastGain[k]=os.clock() end
+        previousLive[k]=v[k]; records[k]=progressFor(k,v)
+    end
+    local m=trainingDisplay.autoMode
+    if m=="BT+FS" then
+        local a,b=records.BT,records.FS
+        if a and a.nxt and b and b.nxt then return a.pct>=b.pct and a or b,"Auto Train: BT + FS" end
+        return (a and a.nxt and a) or (b and b.nxt and b) or a or b,"Auto Train: BT + FS"
+    elseif m then return records[m],"Auto Train" end
+    local best
+    for _,k in ipairs({"FS","BT","PP"}) do local r=records[k]; if r and r.nxt and (not best or r.pct>best.pct or (r.pct==best.pct and lastGain[k]>lastGain[best.k])) then best=r end end
+    if best then return best,"Closest to next zone" end
+    for _,k in ipairs({"FS","BT","PP"}) do local r=records[k]; if r and lastGain[k]>0 and (not best or lastGain[k]>lastGain[best.k]) then best=r end end
+    return best or records.PP or records.FS or records.BT,best and "Recently training" or "No upcoming milestone"
+end
+local function updateLive()
+    local v=liveStats()
+    strip.Text="FS "..fmt(v.FS).."   |   BT "..fmt(v.BT).."   |   PP "..fmt(v.PP)
+    miniStats.Text="FS: "..fmt(v.FS).."  |  BT: "..fmt(v.BT).."\nPP: "..fmt(v.PP).."  |  TP: "..fmt(v.TP).."\nShards: "..fmt(v.Shards)
+    local r,why=chooseProgress(v)
+    local label="Waiting for stat data"
+    if r then label=r.k.." · "..why.."\n"..(r.nxt and ("Next: Zone "..(r.nxt.id:match("%d+") or "?").." — "..fmt(r.nxt.training).." | Left: "..fmt(r.nxt.training-r.value)) or "Highest configured threshold reached") end
+    miniProg.Text=label; homeProg.Text=label
+    miniFill.Size=UDim2.fromScale(r and r.pct or 0,1); hpFill.Size=UDim2.fromScale(r and r.pct or 0,1)
+    return v
+end
+local npcPanel=section(pages.NPC,"Loaded NPCs by tier"); npcPanel.LayoutOrder=1
+local npcNames={"Bully","Gangster","Crusher","Scarface","The Bolt","Primal","Rogue","Slayer","Champion","Overlord"}
+local npcCounts={}; local npcLookup={}
+for i,n in ipairs(npcNames) do npcLookup[n:lower()]=i; npcCounts[i]=text(npcPanel,"T"..i.."  "..n.."  —",13) end
+local function renderNPC()
+    local folder=workspace:FindFirstChild("Monsters"); local counts={}
+    if folder then for _,npc in ipairs(folder:GetChildren()) do local h=npc:FindFirstChildOfClass("Humanoid"); local t=h and npcLookup[h.DisplayName:lower()]; if t then counts[t]=(counts[t] or 0)+1 end end end
+    for i,n in ipairs(npcNames) do npcCounts[i].Text="T"..i.."  "..n.."  |  "..(folder and tostring(counts[i] or 0) or "—") end
+end
+local trainPanel=section(pages.Training,"Training progress"); trainPanel.LayoutOrder=1
+local trainRows={}
+do
+    local sec=section(pages.Training,"Selected training equipment"); sec.LayoutOrder=2
+    local r,sz=row(sec,2); local bt,fs
+    local function sync()
+        bt.Text=trainingDisplay.chain==0 and "BT: No chain" or "BT: Chain "..trainingDisplay.chain
+        fs.Text=trainingDisplay.weight==0 and "FS: No weight" or "FS: Weight "..trainingDisplay.weight
+    end
+    local oldSync=trainingDisplay.sync
+    trainingDisplay.sync=function() oldSync(); sync() end
+    bt=button(r,"",function() trainingDisplay.chain=(trainingDisplay.chain+1)%5; trainingDisplay.sync(); redraw() end,{Size=sz})
+    fs=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; trainingDisplay.sync(); redraw() end,{Size=sz})
+    sync(); text(sec,"Changes displayed requirements only; equip in game. Auto Train behavior is unchanged.",11,{TextWrapped=true,Size=UDim2.new(1,0,0,32),TextColor3=C.dim})
+end
+for _,k in ipairs({"FS","BT","PP"}) do
+    local l=text(trainPanel,k..": —",13,{TextWrapped=true,Size=UDim2.new(1,0,0,40)})
+    local track=create("Frame",trainPanel,{Size=UDim2.new(1,0,0,5),BackgroundColor3=C.border,BorderSizePixel=0}); corner(track,3)
+    local fill=create("Frame",track,{Size=UDim2.fromScale(0,1),BackgroundColor3=C.green,BorderSizePixel=0}); corner(fill,3)
+    trainRows[k]={label=l,fill=fill}
+end
+local function renderTraining(v)
+    for _,k in ipairs({"FS","BT","PP"}) do
+        local r=progressFor(k,v); local best,nxt=r and r.best,r and r.nxt
+        local suffix=v[k]==nil and "Waiting for stat" or nxt and ("Next Zone "..(nxt.id:match("%d+") or "?").." — "..fmt(nxt.training).." | Remaining "..fmt(nxt.training-v[k])) or "Highest threshold reached"
+        trainRows[k].label.Text=k..": "..fmt(v[k]).." | Eligible zone: "..(best and (best.id:match("%d+") or "?") or "—").."\n"..suffix
+        trainRows[k].fill.Size=UDim2.fromScale(v[k] and (nxt and math.clamp(v[k]/nxt.training,0,1) or (best and 1 or 0)) or 0,1)
+    end
+end
+local sampleAt,boardAt,saveAt=-math.huge,-math.huge,-math.huge
+local function step()
+    local now=os.clock(); local v=updateLive(); if pages.NPC.Visible then renderNPC() end; if pages.Training.Visible then renderTraining(v) end
+    if now-sampleAt>=cfg.sample then sampleAt=now; append(history,v,20000); if pages.Statistics.Visible then drawStats() end end
+    if now-boardAt>=cfg.board then boardAt=now; collectBoards(); if boardPage.Visible then renderBoard() end; renderRanks(); if rankPage.Visible then drawRanks() end end
+    if now-saveAt>=60 then saveAt=now; saveHistory() end
+end
+for _,p in ipairs({boardPage,pages.Statistics,rankPage}) do
+    connect(p:GetPropertyChangedSignal("Visible"),function() if p.Visible then if p==boardPage then renderBoard() elseif p==rankPage then drawRanks() else drawStats() end end end)
+end
+lifecycle.onStop(saveHistory)
+renderBoard(); renderRanks()
+lifecycle.spawn(function() while alive and gui.Parent do local ok,err=pcall(step); if not ok then say("Analytics: "..tostring(err)) end; task.wait(1) end end)
+end)()
+
+if not loading(90,"Restoring browser layout…") then return end
 -- Browser-style window manager: UI only. Each page is moved, never cloned.
 browser=(function()
     local B={}
-    local labels={['Farm & Teleports']='Locations',Auto='Auto Train',Misc='Utilities',['Profile Stats']='Profile',Credit='Credits'}
+    local labels={Players='Player List',['Farm & Teleports']='Locations',Auto='Auto Train',Misc='Utilities',['Profile Stats']='Profile',Credit='Credits'}
     local function titleFor(n) return n:sub(1,10)=="__BlankTab" and "New tab" or labels[n] or n end
     local tabBar=create('ScrollingFrame',main,{Name='BrowserTabs',Position=UDim2.fromOffset(10,43),Size=UDim2.new(1,-58,0,38),BackgroundColor3=C.side,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,ScrollBarImageColor3=C.border})
     corner(tabBar,6)
@@ -2277,8 +3055,9 @@ browser=(function()
         end
     end
     local function fitPage(p)
-        local width=math.max(PAGE_MIN_WIDTH,math.min(960,p.AbsoluteSize.X-40))
-        p.CanvasSize=UDim2.fromOffset(math.max(width+30,p.AbsoluteSize.X-8),0)
+        local minimum=p.Name=="Mini Monitor" and 280 or PAGE_MIN_WIDTH
+        local width=math.max(minimum,math.min(960,p.AbsoluteSize.X-(p.Name=="Mini Monitor" and 16 or 40)))
+        p.CanvasSize=UDim2.fromOffset(math.max(width+(p.Name=="Mini Monitor" and 8 or 30),p.AbsoluteSize.X-8),0)
         for _,obj in ipairs(p:GetChildren()) do
             if obj:IsA('GuiObject') then
                 local sz=obj.Size
@@ -2300,12 +3079,16 @@ browser=(function()
         fitPage(p)
     end
     local navGroups={
-        {'HOME',{'Home'}},
-        {'TRAINING',{'Farm & Teleports','Zone Editor','Return on Death','Auto','Training Actions','Training Guide'}},
-        {'NPC',{'NPC Farm','NPC Spawns','NPC Zone Cycle','Combat'}},
-        {'MONITOR',{'Stats','Profile Stats','Equipment','Collections','Economy','Players','ESP'}},
-        {'HUB',{'Misc','Settings','Configuration','Console','Credit'}}
+        {'HOME',{'Home','Mini Monitor'}},
+        {'TRAINING',{'Training','Auto','Farm & Teleports','Training Actions','Training Guide','Zone Editor','Return on Death'}},
+        {'NPC',{'NPC','NPC Farm','NPC Spawns','NPC Zone Cycle','Combat'}},
+        {'LEADERBOARDS',{'Leaderboards'}},
+        {'PLAYERS',{'Players'}},
+        {'PROFILE',{'Profile Stats','Equipment','Collections'}},
+        {'STATISTICS',{'Statistics','Stats','Economy','Rank History'}},
+        {'SETTINGS',{'Settings','Misc','Configuration','Console','Credit','ESP'}}
     }
+    local primary={Home=true,Training=true,NPC=true,Leaderboards=true,Players=true,['Profile Stats']=true,Statistics=true,Settings=true}
     local hiddenPages,hiddenGroups,groupHeadings,pageGroups={},{},{},{}
     local function allowed(n)
         return n=='Home' or n=='Settings' or isBlank(n) or (not hiddenPages[n] and not hiddenGroups[pageGroups[n]])
@@ -2313,11 +3096,11 @@ browser=(function()
     local rank=0
     for _,group in ipairs(navGroups) do
         rank=rank+1
-        groupHeadings[group[1]]=text(nav,group[1],10,{LayoutOrder=rank,TextColor3=C.dim,Font=Enum.Font.GothamBold,Size=UDim2.new(1,-4,0,21)})
+        groupHeadings[group[1]]=text(nav,group[1],10,{Visible=false,LayoutOrder=rank,TextColor3=C.dim,Font=Enum.Font.GothamBold,Size=UDim2.new(1,-4,0,21)})
         for _,name in ipairs(group[2]) do
             pageGroups[name]=group[1]
             rank=rank+1
-            if navButtons[name] then navButtons[name].LayoutOrder=rank; navButtons[name].Size=UDim2.new(1,-4,0,30) end
+            if navButtons[name] then navButtons[name].LayoutOrder=rank; navButtons[name].Size=UDim2.new(1,-4,0,34); navButtons[name].Visible=primary[name]==true end
         end
     end
     local function redrawTabs()
@@ -2366,7 +3149,7 @@ browser=(function()
         end)
     end
     function B.open(name,keepCurrent)
-        if not pages[name] or not allowed(name) then return end
+        if not pages[name] then return end; if not allowed(name) then say('Page hidden in Settings: '..titleFor(name)); return end
         if windows[name] then
             local win=windows[name]; B.restore(name); bring(win); return
         end
@@ -2382,7 +3165,7 @@ browser=(function()
             end
         else ensureTab(name) end
         selectDocked(name)
-        task.defer(function() if tabs[name] and tabBar.Parent then
+        lifecycle.defer(function() if tabs[name] and tabBar.Parent then
             local t=tabs[name].frame; local x=t.AbsolutePosition.X-tabBar.AbsolutePosition.X+tabBar.CanvasPosition.X
             if x<tabBar.CanvasPosition.X then tabBar.CanvasPosition=Vector2.new(math.max(0,x),0)
             elseif x+t.AbsoluteSize.X>tabBar.CanvasPosition.X+tabBar.AbsoluteSize.X then tabBar.CanvasPosition=Vector2.new(math.max(0,x+t.AbsoluteSize.X-tabBar.AbsoluteSize.X+4),0) end
@@ -2415,9 +3198,9 @@ browser=(function()
         if activePage==name then fallback(name) else redrawTabs() end
     end
     function B.detach(name,pos)
-        if not pages[name] or not allowed(name) then return end
+        if not pages[name] then return end; if not allowed(name) then say('Page hidden in Settings: '..titleFor(name)); return end
         if windows[name] then B.restore(name); bring(windows[name]); return end
-        local v=viewport(); local saved=windowSizes[name]; local ww=math.clamp(saved and saved.X.Offset or 660,math.min(320,v.X),v.X); local hh=math.clamp(saved and saved.Y.Offset or 560,math.min(220,v.Y),v.Y)
+        local v=viewport(); local saved=windowSizes[name]; local ww=math.clamp(saved and saved.X.Offset or (name=="Mini Monitor" and 360 or 660),math.min(320,v.X),v.X); local hh=math.clamp(saved and saved.Y.Offset or (name=="Mini Monitor" and 260 or 560),math.min(220,v.Y),v.Y)
         local frame=create('Frame',gui,{Name='Floating_'..name,BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(ww,hh),Active=true,ClipsDescendants=true}); corner(frame,8); stroke(frame)
         local bar=create('Frame',frame,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,0,0,38),Active=true}); corner(bar,6)
         local title=text(bar,titleFor(name),13,{Font=Enum.Font.GothamBold,Position=UDim2.fromOffset(10,0),Size=UDim2.new(1,-106,1,0),Active=true,TextTruncate=Enum.TextTruncate.AtEnd})
@@ -2659,12 +3442,12 @@ browser=(function()
         local groupToggles,pageToggles={},{}
         local function updateCategories()
             for n,b in pairs(navButtons) do
-                b.Visible=allowed(n)
-                if not b.Visible and (tabs[n] or windows[n]) then B.close(n) end
+                b.Visible=primary[n]==true and allowed(n)
+                if not allowed(n) and (tabs[n] or windows[n]) then B.close(n) end
             end
             for _,g in ipairs(navGroups) do
                 local any=false; for _,n in ipairs(g[2]) do if allowed(n) then any=true; break end end
-                groupHeadings[g[1]].Visible=any
+                groupHeadings[g[1]].Visible=false
             end
             for n,b in pairs(groupToggles) do b.Text=n..(hiddenGroups[n] and ' [HIDDEN]' or ' [VISIBLE]'); b.TextColor3=hiddenGroups[n] and C.dim or C.green end
             for n,b in pairs(pageToggles) do
@@ -2691,7 +3474,8 @@ browser=(function()
         bindBtn=button(panel,'',function() capturing=not capturing; refreshVisibility() end)
         text(panel,'Keybind mode hides every hub window. The same key restores them. Game chat and text fields take priority.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
         button(panel,'Reset toggle key (F8)',function() capturing=false; key=Enum.KeyCode.F8; refreshVisibility(); if autoSave then saveUI(false) end end)
-        button(panel,'Unload hub completely',function() if autoSave then saveUI(false) end; gui:Destroy() end)
+        lifecycle.onStop(function() if autoSave then saveUI(false) end end)
+        button(panel,'Unload hub completely',function() lifecycle.stop() end)
         local session=section(pages.Settings,'Session & Configuration')
         session.LayoutOrder=3
         text(session,'Restores appearance, tabs and window layout. Automation is not automatically resumed. Hub starts visible.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,40)})
@@ -2746,7 +3530,7 @@ browser=(function()
                         B.detach(info.name,Vector2.new(info.x,info.y))
                         local win=windows[info.name]
                         if win then
-                            if number(info.w) and number(info.h) then sizeWindow(win,info.w,info.h,false) end
+                            if number(info.w) and number(info.h) then sizeWindow(win,info.w,info.name=="Mini Monitor" and math.min(info.h,260) or info.h,false) end
                             clampWindow(win,info.x,info.y)
                             if info.minimized==true then
                                 win.minimized=true; win.body.Visible=false; win.resizeGrip.Visible=false; win.frame.Size=UDim2.fromOffset(math.min(230,viewport().X),38); win.min.Text='+'; clampWindow(win,info.x,info.y)
@@ -2760,11 +3544,11 @@ browser=(function()
             else B.open('Home',true) end
             main.Visible=true; mini.Visible=false; minimized=false; gui.Enabled=true
         end
-        task.spawn(function()
+        lifecycle.spawn(function()
             while alive and gui.Parent do task.wait(3); if alive and gui.Parent and autoSave then saveUI(false) end end
         end)
     end
     return B
 end)()
 
-cat=byId(selectedId).cat; refreshEditor(); refreshReturn(); redraw(); switch("Home"); if browser.restoreLayout then browser.restoreLayout() end; say("Nacho Hub ready"); if loadNote~="" then say(loadNote) end
+cat=byId(selectedId).cat; refreshEditor(); refreshReturn(); redraw(); switch("Home"); if browser.restoreLayout then browser.restoreLayout() end; say("Nacho Hub ready"); if loadNote~="" then say(loadNote) end; loading(100,"Ready")
