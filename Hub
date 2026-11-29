@@ -1,4 +1,4 @@
--- Nacho Hub V2.8 Sphere Cooldown. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.9 BT Training Recovery. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.8",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.9",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1392,13 +1392,18 @@ local function buildProgress()
     local failedId=nil
     local combinedReady=false
     local managedCharacter=nil
+    local managedReadyAt=nil
     local managedLastMove=-math.huge
     local combinedError=nil
     local comboFS=text(trainingPanel,"FS: --",12,{TextColor3=C.dim})
     local comboNote=text(trainingPanel,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local function isBTMode() return mode=="BT" or mode=="BT+FS" end
-    -- Only the supplied normal equip action is used. No unequip opcode was supplied.
+    -- Use the supplied normal weight requests only; no forced tool reparenting.
     local equip={character=nil, confirmed=nil, pending=nil, failed=nil}
+    local fsEquip={character=nil,requested=nil,ack=false,started=nil,failed=nil}
+    local function resetFS(ch)
+        fsEquip.character=ch; fsEquip.requested=nil; fsEquip.ack=false; fsEquip.started=nil; fsEquip.failed=nil
+    end
     local function resetEquip(ch)
         equip.character=ch; equip.confirmed=nil; equip.pending=nil; equip.failed=nil
     end
@@ -1408,10 +1413,18 @@ local function buildProgress()
     local event=Rep:FindFirstChild("RemoteEvent")
     if event and event:IsA("RemoteEvent") then
         connect(event.OnClientEvent,function(payload)
-            if type(payload)~="table" or payload[1]~="OnEquipBTWeight" then return end
-            if equip.character~=player.Character then return end
+            if type(payload)~="table" then return end
+            if payload[1]=="OnEquipFSWeight" then
+                if fsEquip.character==player.Character and fsEquip.started then fsEquip.ack=true end
+                return
+            end
+            if payload[1]~="OnEquipBTWeight" or equip.character~=player.Character then return end
             local value=payload[2]
             local request=equip.pending
+            if request and request.tier==0 then
+                -- Wait for model removal, not merely the acknowledgement.
+                return
+            end
             if request and sameAmount(value,request.expected) then
                 equip.confirmed=request.tier; equip.confirmedAt=time(); equip.pending=nil; equip.failed=nil
                 say("BT Chains "..request.tier.." confirmed")
@@ -1428,9 +1441,16 @@ local function buildProgress()
         if equip.character~=ch then resetEquip(ch) end
         local model=ch:FindFirstChild("SPTS_BT_Weight")
         if tier==0 then
-            if model then return false,"Remove Chains manually (unequip request not confirmed)" end
-            equip.confirmed=nil; equip.pending=nil; equip.failed=nil
-            return true
+            if not model then equip.confirmed=nil; equip.pending=nil; equip.failed=nil; return true end
+            if equip.pending and equip.pending.tier==0 then
+                if now-equip.pending.started<5 then return false,"Waiting for Chains removal" end
+                equip.pending=nil; equip.failed=0
+            end
+            if equip.failed==0 then return false,"Chains removal not confirmed; toggle Auto Train to retry" end
+            equip.pending={tier=0,expected=0,started=now}; equip.failed=nil
+            local ok=pcall(remote,{"BTWeight_Request",0})
+            if not ok then equip.pending=nil; equip.failed=0 end
+            return false,"Requested Chains removal"
         end
         if not model and equip.confirmed==tier then
             if now-(equip.confirmedAt or 0)<5 then return false,"Waiting for Chains model" end
@@ -1454,6 +1474,28 @@ local function buildProgress()
             return false,"Chains request failed; toggle Auto Train to retry"
         end
         return false,"Requested Chains "..tier
+    end
+    -- FS acknowledgement does not contain a stage. A visible model plus a response
+    -- is evidence of equip, not proof of the exact stage or actual stat gain.
+    local function ensureDumbbell(tier,ch,now)
+        if fsEquip.character~=ch then resetFS(ch) end
+        if fsEquip.requested~=tier then resetFS(ch) end
+        local model=ch:FindFirstChild("SPTS_Dumbell_Weight")
+        if tier==0 and not model then return true,"No dumbbell" end
+        if fsEquip.ack and model and tier>0 then return true,"Dumbbell request acknowledged; model present" end
+        if fsEquip.started then
+            if now-fsEquip.started<5 then return false,"Waiting for dumbbell response" end
+            fsEquip.started=nil; fsEquip.failed=tier
+        end
+        if fsEquip.failed==tier then return false,"Dumbbell not confirmed; toggle Auto Train to retry" end
+        local backpack=player:FindFirstChildOfClass("Backpack")
+        if tier>0 and not ((backpack and backpack:FindFirstChild("Fist Training2")) or ch:FindFirstChild("Fist Training2")) then
+            return false,"Fist Training2 unavailable"
+        end
+        fsEquip.requested=tier; fsEquip.started=now; fsEquip.ack=false
+        local ok=pcall(remote,{"FistWeight_Request",tier})
+        if not ok then fsEquip.started=nil; fsEquip.failed=tier end
+        return false,"Requested dumbbell "..tier
     end
     local function btZoneLabel(id)
         local n=id and id:match("^b(%d+)$")
@@ -1486,7 +1528,7 @@ local function buildProgress()
     local function resetMonitor()
         activeZoneId=detectZone(); pending=nil; failedId=nil
         combinedReady=false; combinedError=nil; managedCharacter=nil; managedLastMove=-math.huge
-        equip.pending=nil; equip.failed=nil
+        equip.pending=nil; equip.failed=nil; resetFS(nil); managedReadyAt=nil
     end
     local function syncMode()
         trainingDisplay.autoMode=monitorEnabled and mode or nil
@@ -1539,7 +1581,8 @@ local function buildProgress()
         local function btText(m)
             return m and (btZoneLabel(m.id).." — "..api.format(m.training).." BT") or "unknown"
         end
-        comboNote.Text=(tier==0 and "No Chains" or "Chains "..tier).." | "..(mode=="BT+FS" and "FS action runs without Chains only." or "Adaptive BT zone / weight")
+        local fsTier=plan and (plan.fsChoice==0 and 0 or (plan.fs and plan.fs.tier))
+        comboNote.Text=(tier==0 and "No Chains" or "Chains "..tier).." | "..(mode=="BT+FS" and (fsTier and ("Dumbbell "..fsTier) or "Waiting for eligible FS weight") or "Adaptive BT zone / weight")
         eligible.Text="Eligible zone: "..(best and btText(best) or "none")
         nextLabel.Text=following and ("Next zone: "..btText(following)) or (number and best and "Highest zone for selected weight" or "Waiting for BT data")
         currentZone.Text="Current zone: "..btZoneLabel(detected)
@@ -1550,12 +1593,15 @@ local function buildProgress()
         if not monitorEnabled then note("Auto Train: OFF"); return end
         if ch~=managedCharacter then
             managedCharacter=ch; pending=nil; failedId=nil; managedLastMove=-math.huge; combinedError=nil
+            managedReadyAt=nil; resetFS(ch)
         end
         if npcFarmActive or npcCycleActive or returnEnabled then
             pending=nil; failedId=nil
             note(npcCycleActive and "Paused: NPC Zone Cycle active" or npcFarmActive and "Paused: NPC Stack active" or "Paused: turn off Return on Death first"); return
         end
         if not root or not ch then pending=nil; note("Waiting for respawn"); return end
+        if not managedReadyAt then managedReadyAt=now+5 end
+        if now<managedReadyAt then note("Respawn / setup delay: "..math.ceil(managedReadyAt-now).."s"); return end
         if equip.character~=ch then resetEquip(ch) end
         if plan and plan.choice~=nil and plan.choice>0 and not chosen then
             pending=nil; note("Selected Chains / zone not eligible or configuration pending"); return
@@ -1564,7 +1610,6 @@ local function buildProgress()
         if not plan or (not chosen and not plan.btLoaded and plan.choice~=0) then
             pending=nil; note("Waiting for adaptive Chains configuration"); return
         end
-        if tier==0 and ch:FindFirstChild("SPTS_BT_Weight") then pending=nil; note("Remove Chains manually (unequip request not confirmed)"); return end
         if pending then
             if detected==pending.id then
                 pending=nil; failedId=nil
@@ -1577,9 +1622,13 @@ local function buildProgress()
         local currentIndex=detected and tonumber(detected:match("^b(%d+)$"))
         local targetIndex=tonumber(best.id:match("^b(%d+)$"))
         local moveFirst=currentIndex and targetIndex and currentIndex>targetIndex and not equip.pending
-        if tier>0 and not moveFirst then
-            local ok,msg=ensureChains(tier,chosen.expected,ch,now)
+        if not moveFirst then
+            local ok,msg=ensureChains(tier,chosen and chosen.expected,ch,now)
             if not ok then note(msg); return end
+            if mode=="BT+FS" and fsTier~=nil then
+                local fsOK,fsMessage=ensureDumbbell(fsTier,ch,now)
+                if not fsOK and fsEquip.failed~=fsTier then note(fsMessage); return end
+            end
         end
         if detected~=best.id then
             if failedId==best.id then note("Arrival not confirmed; toggle Auto Train to retry"); return end
@@ -1593,8 +1642,12 @@ local function buildProgress()
             return
         end
         failedId=nil
-        combinedReady=mode=="BT+FS" and tier==0 and not combinedError
-        if tier>0 and mode=="BT+FS" then note("BT active | Chains "..tier.." | FS action paused",true)
+        combinedReady=mode=="BT+FS" and tier==0 and fsTier==0 and not combinedError and not ch:FindFirstChild("SPTS_Dumbell_Weight")
+        if mode=="BT+FS" and fsTier and fsTier>0 then
+            local ok,msg=ensureDumbbell(fsTier,ch,now)
+            note("BT active | "..msg,ok)
+        elseif mode=="BT+FS" and fsTier==nil then note("BT active | Waiting for eligible FS weight")
+        elseif tier>0 and mode=="BT+FS" then note("BT active | No dumbbell selected",true)
         elseif combinedError then note("BT active | FS unavailable: "..combinedError)
         else note(mode.." active | "..btZoneLabel(best.id)..(tier>0 and (" | Chains "..tier) or ""),true) end
     end
@@ -2484,7 +2537,7 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
         end
         return true
     end
-    local out={choice=chainChoice}
+    local out={choice=chainChoice,fsChoice=fsChoice}
     local thresholds={}
     local fsList,chains,areas=tbl(c.FS_Weight),tbl(c.BT_Weight),tbl(c.BT_Training)
     out.fsLoaded=#fsList>0; out.btLoaded=#areas>0 and #chains>0
@@ -2557,7 +2610,7 @@ fsButton=button(plannerPanel,"FS weight: Auto",function()
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
 local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
-local planNote=text(plannerPanel,"BT Auto Train equips the selected or recommended Chains. FS weights and unequipping Chains remain manual.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planNote=text(plannerPanel,"BT Auto Train restores Chains and the eligible selected dumbbell in BT+FS after respawn. Server support is required.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
 local function currentPlan(d)
     local ch=player.Character
     local backpack=player:FindFirstChildOfClass("Backpack")
