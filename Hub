@@ -1,4 +1,4 @@
--- Nacho Hub V2.18 Chain Progression. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.19 Sphere Modes. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.18",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.19",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -2505,7 +2505,7 @@ do
     local selecting=false
     local sphereEnabled=false
     local sphereRevision=0
-    local positionNote=text(sphere,"Position: not selected",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+    local positionNote=text(sphere,"Mode: Auto R (no fixed position)",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local sphereStatus=text(sphere,"Status: OFF",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
     local chooseButton,setSphere
     local function cancelSelection()
@@ -2521,8 +2521,10 @@ do
         say("Click a point in the 3D world")
     end)
     button(sphere,"Clear position",function()
-        cancelSelection(); chosenPosition=nil; positionNote.Text="Position: not selected"
-        stopSphere("Choose a position")
+        cancelSelection(); chosenPosition=nil
+        positionNote.Text="Mode: Auto R (no fixed position)"
+        sphereStatus.Text=sphereEnabled and "Status: Auto R" or "Status: OFF"
+        say("Sphere mode: Auto R")
     end)
     local mouse=player:GetMouse()
     connect(UIS.InputBegan,function(input,processed)
@@ -2531,7 +2533,8 @@ do
         if processed or input.UserInputType~=Enum.UserInputType.MouseButton1 then return end
         if not mouse.Target then say("Choose a visible world surface"); return end
         chosenPosition=mouse.Hit.Position; cancelSelection()
-        positionNote.Text=string.format("Position: %.1f, %.1f, %.1f",chosenPosition.X,chosenPosition.Y,chosenPosition.Z)
+        positionNote.Text=string.format("Fixed position: %.1f, %.1f, %.1f",chosenPosition.X,chosenPosition.Y,chosenPosition.Z)
+        sphereStatus.Text=sphereEnabled and "Status: fixed position" or "Status: OFF"
         say("Sphere position selected")
     end)
     local sphereInterval=1.5
@@ -2556,7 +2559,6 @@ do
     end
     setSphere=toggle(sphere,"Auto Sphere",false,function(on)
         if not on then stopSphere(); return end
-        if not chosenPosition then stopSphere("Choose a position first"); return end
         sphereRevision=sphereRevision+1; local revision=sphereRevision
         sphereEnabled=true
         lifecycle.spawn(function()
@@ -2566,9 +2568,16 @@ do
                     if featureStates["Spam R"]=="ON" then
                         sphereStatus.Text="Status: paused (other sphere mode active)"; return
                     end
-                    if not rootOf(player) then sphereStatus.Text="Status: waiting for character"; return end
-                    remote({"Skill_SpherePunch",chosenPosition})
-                    sphereStatus.Text="Status: request sent"
+                    local root=rootOf(player)
+                    if not root then sphereStatus.Text="Status: waiting for character"; return end
+                    local target=chosenPosition
+                    if not target then
+                        -- Same targeting behavior as the existing Player List Spam R.
+                        local p=root.Position
+                        target=Vector3.new(p.X,999999,p.Z)
+                    end
+                    remote({"Skill_SpherePunch",target})
+                    sphereStatus.Text=chosenPosition and "Status: fixed position | request sent" or "Status: Auto R | request sent"
                 end)
                 if not ok then stopSphere("Error"); say("Auto Sphere: "..tostring(err)); break end
                 task.wait(sphereInterval)
