@@ -1,4 +1,4 @@
--- Nacho Hub V2.10 BT Progress Fix. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.16 Weight Stage Recovery. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.10",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.16",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -668,6 +668,24 @@ local function readMonitor()
         for _,k in ipairs({"FS","BT","PP","MS","JF"}) do addRaw(k.."MultiplierTxt",inv[k.."Multiplier"],"x") end
         if type(data.Items)=="table" then addRaw("ShardAmount_Txt",data.Items.Shard) end
     end
+    -- Read only numeric, locally replicated stat objects when the primary table is unavailable.
+    -- Do not turn rounded GUI text into verified eligibility data.
+    local private=player:FindFirstChild("PrivateStats")
+    if private then
+        for key,field in pairs({FSTxt="FistStrength",BTTxt="BodyToughness"}) do
+            local v=values[key]
+            if not v or v.source~="client data" then
+                local obj=private:FindFirstChild(field)
+                if obj and (obj:IsA("NumberValue") or obj:IsA("IntValue")) then
+                    local n=obj.Value
+                    if type(n)=="number" and finiteNumber(n)~=nil and n>=0 then
+                        values[key]={number=n,display=formatAmount(n),source="PrivateStats"}
+                        rawCount=rawCount+1
+                    end
+                end
+            end
+        end
+    end
     local count=0
     for _,stat in ipairs(stats) do local v=values[stat.key]; if v and (not stat.numeric or v.number~=nil) then count=count+1 end end
     return values,count,found or rawCount>0,rawCount
@@ -842,7 +860,7 @@ do
         b2.Text=trainingDisplay.weight==0 and "FS: No weight" or "FS: Weight "..trainingDisplay.weight
     end
     b1=button(r,"",function() local t=(trainingDisplay.chain+1)%5; if trainingDisplay.selectChain then trainingDisplay.selectChain(t) else trainingDisplay.chain=t; sync(); redraw() end end,{Size=sz})
-    b2=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; sync(); redraw() end,{Size=sz})
+    b2=button(r,"",function() local t=(trainingDisplay.weight+1)%8; if trainingDisplay.selectWeight then trainingDisplay.selectWeight(t) else trainingDisplay.weight=t; sync(); redraw() end end,{Size=sz})
     trainingDisplay.sync=sync; sync()
 end
 local function teleport(z)
@@ -1361,7 +1379,7 @@ local function buildProgress()
     local api=statAPI
     local none=api.none
     local snapshot={}
-    local auto=page("Auto","FS / PP progression or BT training with adaptive Chains.")
+    local auto=page("Auto","Independent FS, BT and BT+FS recovery; PP zone progression.")
     local picker=section(auto,"Training stat")
     local choiceRow,choiceSize=row(picker,4)
     local key="FSTxt"
@@ -1417,15 +1435,80 @@ local function buildProgress()
     local failedId=nil
     local combinedReady=false
     local managedCharacter=nil
-    local managedReadyAt=nil
     local managedLastMove=-math.huge
     local combinedError=nil
     local comboFS=text(trainingPanel,"FS: --",12,{TextColor3=C.dim})
     local comboNote=text(trainingPanel,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local function isBTMode() return mode=="BT" or mode=="BT+FS" end
-    -- Use the supplied normal weight requests only; no forced tool reparenting.
+    -- Submit weight requests once per stage, and wait for the game response.
     local equip={character=nil, confirmed=nil, pending=nil, failed=nil}
     local fsEquip={character=nil,requested=nil,ack=false,started=nil,failed=nil}
+    local toolBatch={character=nil,attempted={},readyAt={},lastRequest=-math.huge}
+    local function resetTools(ch)
+        toolBatch.character=ch; toolBatch.attempted={}; toolBatch.readyAt={}; toolBatch.lastRequest=-math.huge
+    end
+    local function weightMenu(name)
+        local screen=playerGui:FindFirstChild("ScreenGui")
+        local panel=screen and screen:FindFirstChild(name=="BTWeight" and "BTWeightFrame" or "FistUpgradeFrame")
+        return panel and panel:IsA("GuiObject") and panel or nil
+    end
+    local function requestStage(command,tier,now)
+        if now-toolBatch.lastRequest<.3 then return nil end
+        toolBatch.lastRequest=now
+        say("Training request: "..command.." "..tostring(tier))
+        local ok,err=pcall(remote,{command,tier})
+        if not ok then say("Training request error: "..tostring(err)) end
+        return ok
+    end
+    -- Prepare normal tools once per character/session. In combined mode both
+    -- tools are placed in the character in the same pass; no repeated forced
+    -- re-equipping if the game removes one, and no tool deletion.
+    local function prepareTools(ch,wantBT,wantFS,now)
+        if toolBatch.character~=ch then resetTools(ch) end
+        local backpack=player:FindFirstChildOfClass("Backpack")
+        local hum=ch:FindFirstChildOfClass("Humanoid")
+        local combined=mode=="BT+FS"
+        if mode=="BT" or mode=="FS" then
+            local other=mode=="BT" and "Fist Training2" or "BTWeight"
+            local tool=ch:FindFirstChild(other)
+            if backpack and tool and tool:IsA("Tool") and not toolBatch.attempted["remove:"..other] then
+                toolBatch.attempted["remove:"..other]=true
+                pcall(function() tool.Parent=backpack end)
+            end
+        end
+        for _,entry in ipairs({{name="BTWeight",wanted=wantBT},{name="Fist Training2",wanted=wantFS}}) do
+            local name=entry.name
+            if entry.wanted then
+                local equipped=ch:FindFirstChild(name)
+                local tool=equipped or (backpack and backpack:FindFirstChild(name))
+                if tool and tool:IsA("Tool") and not toolBatch.attempted[name] then
+                    toolBatch.attempted[name]=true
+                    if not equipped then
+                        local ok=pcall(function()
+                            if combined then tool.Parent=ch
+                            elseif hum then hum:EquipTool(tool) end
+                        end)
+                        if not ok then say("Tool equip failed: "..name) end
+                    end
+                end
+            end
+        end
+    end
+    local function toolReady(ch,name,now)
+        local tool=ch:FindFirstChild(name)
+        if not tool or not tool:IsA("Tool") then
+            toolBatch.readyAt[name]=nil
+            return false,toolBatch.attempted[name] and (name.." not equipped; toggle Auto Train to retry") or ("Waiting for "..name)
+        end
+        -- Start the settling interval only after the Tool is actually in Character.
+        if not toolBatch.readyAt[name] then toolBatch.readyAt[name]=now end
+        local elapsed=now-toolBatch.readyAt[name]
+        local panel=weightMenu(name)
+        if elapsed<.25 or (panel and not panel.Visible and elapsed<.75) then
+            return false,"Preparing "..name
+        end
+        return true
+    end
     local function resetFS(ch)
         fsEquip.character=ch; fsEquip.requested=nil; fsEquip.ack=false; fsEquip.started=nil; fsEquip.failed=nil
     end
@@ -1462,6 +1545,30 @@ local function buildProgress()
             end
         end)
     end
+    -- The stock client updates zone 1 NumRaw to the confirmed AreaStartBT.
+    -- Read that replicated display as secondary evidence, never infer a tier
+    -- from the existence of a model alone.
+    local function chainThresholdMatches(expected)
+        if type(expected)~="number" or expected<=0 then return false end
+        local map=workspace:FindFirstChild("Map")
+        local warnFolder=map and map:FindFirstChild("Training_WarnBbGuis")
+        local body=warnFolder and warnFolder:FindFirstChild("BodyToughness")
+        if not body then return false end
+        -- Require all eight configured thresholds; partial streaming data is inconclusive.
+        local values={}
+        for _,zone in ipairs(body:GetChildren()) do
+            local bb=zone:FindFirstChild("WarnBBGui")
+            local label=bb and bb:FindFirstChild("TextLabel")
+            local value=label and label:GetAttribute("NumRaw")
+            if type(value)=="number" and value>0 then table.insert(values,value) end
+        end
+        if #values~=8 then return false end
+        table.sort(values)
+        for i,value in ipairs(values) do
+            if not sameAmount(value,expected*2.65^(i-1)) then return false end
+        end
+        return true
+    end
     local function ensureChains(tier,expected,ch,now)
         if equip.character~=ch then resetEquip(ch) end
         local model=ch:FindFirstChild("SPTS_BT_Weight")
@@ -1472,30 +1579,41 @@ local function buildProgress()
                 equip.pending=nil; equip.failed=0
             end
             if equip.failed==0 then return false,"Chains removal not confirmed; toggle Auto Train to retry" end
+            if now-toolBatch.lastRequest<.3 then return false,"Waiting to request Chains removal" end
             equip.pending={tier=0,expected=0,started=now}; equip.failed=nil
-            local ok=pcall(remote,{"BTWeight_Request",0})
+            local ok=requestStage("BTWeight_Request",0,now)
             if not ok then equip.pending=nil; equip.failed=0 end
             return false,"Requested Chains removal"
+        end
+        if model and equip.confirmed~=tier and chainThresholdMatches(expected) then
+            equip.confirmed=tier; equip.confirmedAt=now; equip.pending=nil; equip.failed=nil
+            say("BT Chains "..tier.." matched game zone requirements")
         end
         if not model and equip.confirmed==tier then
             if now-(equip.confirmedAt or 0)<5 then return false,"Waiting for Chains model" end
             equip.confirmed=nil; equip.failed=tier
         end
-        if equip.confirmed==tier and model then return true end
+        if equip.confirmed==tier and model then
+            local ready,message=toolReady(ch,"BTWeight",now)
+            if ready then return true end
+            return false,message
+        end
         if equip.pending then
             if now-equip.pending.started<5 then return false,"Waiting for Chains "..equip.pending.tier.." confirmation" end
             equip.failed=equip.pending.tier; equip.pending=nil
         end
-        if equip.failed==tier then return false,"Chains not confirmed; toggle Auto Train to retry" end
-        if type(expected)~="number" or expected<=0 then return false,"Waiting for Chains configuration" end
-        local backpack=player:FindFirstChildOfClass("Backpack")
-        if not ((backpack and backpack:FindFirstChild("BTWeight")) or ch:FindFirstChild("BTWeight")) then
-            return false,"BTWeight tool unavailable"
+        if equip.failed==tier then
+            local panel=weightMenu("BTWeight")
+            return false,"Chains "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; toggle Auto Train to retry"
         end
+        if type(expected)~="number" or expected<=0 then return false,"Waiting for Chains configuration" end
+        local ready,message=toolReady(ch,"BTWeight",now)
+        if not ready then return false,message end
+        if now-toolBatch.lastRequest<.3 then return false,"Waiting to request Chains "..tier end
         equip.pending={tier=tier,expected=expected,started=now}; equip.failed=nil
-        local ok,err=pcall(remote,{"BTWeight_Request",tier})
+        local ok=requestStage("BTWeight_Request",tier,now)
         if not ok then
-            equip.pending=nil; equip.failed=tier; say("BT equip request failed: "..tostring(err))
+            equip.pending=nil; equip.failed=tier
             return false,"Chains request failed; toggle Auto Train to retry"
         end
         return false,"Requested Chains "..tier
@@ -1506,19 +1624,27 @@ local function buildProgress()
         if fsEquip.character~=ch then resetFS(ch) end
         if fsEquip.requested~=tier then resetFS(ch) end
         local model=ch:FindFirstChild("SPTS_Dumbell_Weight")
-        if tier==0 and not model then return true,"No dumbbell" end
-        if fsEquip.ack and model and tier>0 then return true,"Dumbbell request acknowledged; model present" end
+        if tier==0 and not model then resetFS(ch); fsEquip.requested=0; return true,"No dumbbell" end
+        if fsEquip.ack and model and tier>0 then
+            local ready,message=toolReady(ch,"Fist Training2",now)
+            if ready then return true,"Dumbbell response + model present (stage not verified)" end
+            return false,message
+        end
         if fsEquip.started then
             if now-fsEquip.started<5 then return false,"Waiting for dumbbell response" end
             fsEquip.started=nil; fsEquip.failed=tier
         end
-        if fsEquip.failed==tier then return false,"Dumbbell not confirmed; toggle Auto Train to retry" end
-        local backpack=player:FindFirstChildOfClass("Backpack")
-        if tier>0 and not ((backpack and backpack:FindFirstChild("Fist Training2")) or ch:FindFirstChild("Fist Training2")) then
-            return false,"Fist Training2 unavailable"
+        if fsEquip.failed==tier then
+            local panel=weightMenu("Fist Training2")
+            return false,"Dumbbell "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; toggle Auto Train to retry"
         end
+        if tier>0 then
+            local ready,message=toolReady(ch,"Fist Training2",now)
+            if not ready then return false,message end
+        end
+        if now-toolBatch.lastRequest<.3 then return false,"Waiting to request dumbbell "..tier end
         fsEquip.requested=tier; fsEquip.started=now; fsEquip.ack=false
-        local ok=pcall(remote,{"FistWeight_Request",tier})
+        local ok=requestStage("FistWeight_Request",tier,now)
         if not ok then fsEquip.started=nil; fsEquip.failed=tier end
         return false,"Requested dumbbell "..tier
     end
@@ -1553,11 +1679,11 @@ local function buildProgress()
     local function resetMonitor()
         activeZoneId=detectZone(); pending=nil; failedId=nil
         combinedReady=false; combinedError=nil; managedCharacter=nil; managedLastMove=-math.huge
-        equip.pending=nil; equip.failed=nil; resetFS(nil); managedReadyAt=nil
+        resetEquip(nil); resetFS(nil); resetTools(nil)
     end
     local function syncMode()
         trainingDisplay.autoMode=monitorEnabled and mode or nil
-        managedTrainingActive=monitorEnabled and isBTMode()
+        managedTrainingActive=monitorEnabled and (isBTMode() or mode=="FS")
         if managedTrainingActive then takeFistControl() end
     end
     toggle(trainingPanel,"Auto Train / Teleport",false,function(v)
@@ -1575,8 +1701,7 @@ local function buildProgress()
         a.Text="Eligible zone: "..(best and desc(best) or none)
         b.Text=nextZone and ("Next zone: "..desc(nextZone)) or (value and "Highest milestone reached" or "Waiting for a readable stat")
     end
-    -- BT trains passively in the selected zone. No-Chains retains the existing 4x rule.
-    -- FS action remains unchanged; simultaneous equipment is not assumed.
+    -- BT plan is evaluated against current stats, and equipped weights are checked before travel.
     local function renderManagedBT()
         local readings=api.readMonitor()
         local bt,fs=readings.BTTxt,readings.FSTxt
@@ -1613,30 +1738,51 @@ local function buildProgress()
             local view=trainingDisplay.btView(number,plan)
             local label=view.tier==0 and "No Chains" or "Chains "..view.tier
             local fsLabel=fsTier and (fsTier==0 and "No dumbbell" or "Dumbbell "..fsTier) or "Waiting for eligible FS weight"
+            if fsTier==nil then
+                local preview=trainingDisplay.fsWeightProgress(fs and fs.number)
+                local wanted=plan and plan.fsChoice
+                local available=preview and preview.best and preview.best.tier
+                if available and (wanted==nil or wanted<=available) then
+                    fsLabel="Dumbbell "..tostring(wanted or available).." (stat eligible; not verified)"
+                elseif wanted and wanted>0 then
+                    fsLabel="Dumbbell "..wanted.." (eligibility not confirmed)"
+                end
+            end
             comboNote.Text=label..(view.reference and " (reference; equip not verified)" or " (plan)").." | "..(mode=="BT+FS" and fsLabel or "BT zone / weight")
             eligible.Text="Eligible zone: "..(view.best and btText(view.best) or "none")..(view.reference and " (ref)" or "")
             nextLabel.Text=view.nxt and ("Next zone: "..btText(view.nxt)) or (number and view.best and "Highest zone for selected weight" or "Waiting for BT data")
             currentZone.Text="Current zone: "..btZoneLabel(detected)
             renderProgress(number,view.nxt,view.best~=nil and view.nxt==nil)
         end
-        returnPanel.Visible=true; showMilestone(returnEligible,returnNext,number,"single")
+        returnPanel.Visible=true
+        do
+            local view=trainingDisplay.btView(number,plan)
+            returnEligible.Text="Selected weight zone: "..btText(view.best)
+            returnNext.Text=view.nxt and ("Next zone: "..btText(view.nxt)) or "No further configured zone"
+        end
         for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
         local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
         if not monitorEnabled then note("Auto Train: OFF"); return end
         if ch~=managedCharacter then
             managedCharacter=ch; pending=nil; failedId=nil; managedLastMove=-math.huge; combinedError=nil
-            managedReadyAt=nil; resetFS(ch)
+            resetEquip(ch); resetFS(ch); resetTools(ch)
         end
         if npcFarmActive or npcCycleActive or returnEnabled then
             pending=nil; failedId=nil
             note(npcCycleActive and "Paused: NPC Zone Cycle active" or npcFarmActive and "Paused: NPC Stack active" or "Paused: turn off Return on Death first"); return
         end
         if not root or not ch then pending=nil; note("Waiting for respawn"); return end
-        if not managedReadyAt then managedReadyAt=now+5 end
-        if now<managedReadyAt then note("Respawn / setup delay: "..math.ceil(managedReadyAt-now).."s"); return end
         if equip.character~=ch then resetEquip(ch) end
         if plan and plan.choice~=nil and plan.choice>0 and not chosen then
-            pending=nil; note("Selected Chains / zone not eligible or configuration pending"); return
+            pending=nil
+            if not plan.btData then
+                note(plan.btReading and plan.btReading.number~=nil and "BT readable from GUI only; PrivateStats unavailable" or "Waiting: readable BT stat unavailable")
+            elseif plan.areaCount==0 then note("Waiting: BT_Training configuration unavailable")
+            elseif plan.chainCount==0 then note("Waiting: BT_Weight configuration unavailable")
+            elseif not plan.hasBTTool then note("Waiting: BTWeight tool unavailable")
+            elseif not plan.questKnown then note("No eligible combination; quest not verified")
+            else note("Selected Chains / zone requirements not confirmed") end
+            return
         end
         if number==nil or not best then pending=nil; note("Waiting for readable BT / eligible zone"); return end
         if not plan or (not chosen and not plan.btLoaded and plan.choice~=0) then
@@ -1650,21 +1796,21 @@ local function buildProgress()
                 note("Arrival not confirmed; toggle Auto Train to retry"); return
             else note("Verifying arrival: "..btZoneLabel(pending.id)); return end
         end
-        -- Move down to a lower safe zone before upgrading; otherwise equip before moving up.
-        local currentIndex=detected and tonumber(detected:match("^b(%d+)$"))
-        local targetIndex=tonumber(best.id:match("^b(%d+)$"))
-        local moveFirst=currentIndex and targetIndex and currentIndex>targetIndex and not equip.pending
-        if not moveFirst then
-            local ok,msg=ensureChains(tier,chosen and chosen.expected,ch,now)
-            if not ok then note(msg); return end
-            if mode=="BT+FS" and fsTier~=nil then
-                local fsOK,fsMessage=ensureDumbbell(fsTier,ch,now)
-                if not fsOK and fsEquip.failed~=fsTier then note(fsMessage); return end
-            end
+        -- Evaluate both equipment states independently. An unavailable or rejected
+        -- FS weight must not block BT progression and zone recovery.
+        prepareTools(ch,tier>0,mode=="BT+FS" and fsTier~=nil and fsTier>0,now)
+        local chainOK,chainMessage=ensureChains(tier,chosen and chosen.expected,ch,now)
+        local fsOK,fsMessage=true,""
+        if mode=="BT+FS" then
+            if fsTier~=nil then fsOK,fsMessage=ensureDumbbell(fsTier,ch,now)
+            else fsOK=false; fsMessage="Waiting for eligible FS weight" end
+        end
+        if not chainOK then
+            note((chainMessage or "Waiting for Chains")..(mode=="BT+FS" and (" | "..(fsMessage or "FS ready")) or "")); return
         end
         if detected~=best.id then
             if failedId==best.id then note("Arrival not confirmed; toggle Auto Train to retry"); return end
-            if now-managedLastMove<3 then note("Waiting for zone transition"); return end
+            if now-managedLastMove<.25 then note("Waiting for zone transition"); return end
             local z=byId(best.id)
             if not z then note("Zone missing"); return end
             managedLastMove=now; pending={id=best.id,started=now}
@@ -1676,15 +1822,42 @@ local function buildProgress()
         failedId=nil
         combinedReady=mode=="BT+FS" and tier==0 and fsTier==0 and not combinedError and not ch:FindFirstChild("SPTS_Dumbell_Weight")
         if mode=="BT+FS" and fsTier and fsTier>0 then
-            local ok,msg=ensureDumbbell(fsTier,ch,now)
-            note("BT active | "..msg,ok)
+            note("BT zone ready | "..(fsMessage or "FS ready"),fsOK)
         elseif mode=="BT+FS" and fsTier==nil then note("BT active | Waiting for eligible FS weight")
         elseif tier>0 and mode=="BT+FS" then note("BT active | No dumbbell selected",true)
         elseif combinedError then note("BT active | FS unavailable: "..combinedError)
         else note(mode.." active | "..btZoneLabel(best.id)..(tier>0 and (" | Chains "..tier) or ""),true) end
     end
+    local function renderManagedFS()
+        combinedReady=false; comboFS.Visible=false; comboNote.Visible=true; returnPanel.Visible=false
+        local readings=api.readMonitor()
+        local fs=readings.FSTxt; local number=fs and fs.number
+        local plan=trainingDisplay.getBTPlan and trainingDisplay.getBTPlan()
+        local tier=plan and (plan.fsChoice==0 and 0 or (plan.fs and plan.fs.tier))
+        local best,upcoming=milestone("FSTxt",number,"training")
+        local weights=trainingDisplay.fsWeightProgress(number)
+        currentStat.Text="FS: "..(fs and fs.display or none)
+        currentZone.Text="Current zone: "..zoneText(detectZone())
+        eligible.Text="Eligible zone: "..zoneText(best and best.id)
+        nextLabel.Text=weights and (weights.nxt and ("Next: "..trainingDisplay.milestoneLabel(weights.nxt,api.format)) or "All configured dumbbell stat thresholds reached") or (upcoming and ("Next zone: "..zoneText(upcoming.id)) or "Waiting for readable FS")
+        renderProgress(number,weights and weights.nxt or (not weights and upcoming or nil),weights and weights.nxt==nil or (not weights and best~=nil and upcoming==nil))
+        comboNote.Text="Dumbbell: "..(tier==0 and "None" or tier and tostring(tier) or "Waiting for eligibility").." | FS only: no zone travel"
+        for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
+        local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
+        if not monitorEnabled then note("Auto Train: OFF"); return end
+        if npcFarmActive or npcCycleActive or returnEnabled then note("Paused: disable other travel modes"); return end
+        local ch=player.Character; local root=rootOf(player); local now=time()
+        if ch~=managedCharacter then managedCharacter=ch; resetEquip(ch); resetFS(ch); resetTools(ch) end
+        if not ch or not root then note("Waiting for respawn"); return end
+        if tier==nil then note("Waiting for eligible FS weight / configuration"); return end
+        prepareTools(ch,false,tier>0,now)
+        local ok,msg=ensureDumbbell(tier,ch,now)
+        note((ok and tier>0 and "FS equipped | " or "FS | ")..(msg or "Ready"),ok and tier>0)
+    end
     lifecycle.spawn(function()
         while alive and gui.Parent do
+            if managedTrainingActive and isBTMode() then renderManagedBT()
+            elseif managedTrainingActive and mode=="FS" then renderManagedFS() end
             if combinedReady and managedTrainingActive and mode=="BT+FS" and not npcFarmActive and not npcCycleActive and not returnEnabled then
                 local root=rootOf(player); local ch=player.Character
                 local nearby=btNearby(root)
@@ -1698,6 +1871,7 @@ local function buildProgress()
     end)
     local function renderAuto()
         if isBTMode() then renderManagedBT(); return end
+        if mode=="FS" then renderManagedFS(); return end
         combinedReady=false; comboFS.Visible=false; comboNote.Visible=false
         local v=snapshot[key]; local number=v and v.number
         local detected=detectZone()
@@ -2209,7 +2383,7 @@ local function buildProgress()
         end
         if state=="running" then sample(false) end
         if statsPage.Visible and gui.Enabled then drawGraph() end
-        renderAuto()
+        if not (managedTrainingActive and monitorEnabled) then renderAuto() end
     end
     startButton=button(buttons,"Fixate",function()
         if state=="running" then return end
@@ -2564,7 +2738,10 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
         for k,v in pairs(req) do
             if not (ignorePart and k=="BeInPart") and not (ignoreBT and k=="BodyToughness") then
                 local n=k=="MainQuest" and q or d[k]
-                if not num(v) or not num(n) or n<v then return false end
+                if not num(v) then return false end
+                if num(n) and n<v then return false end
+                -- Unknown quest/other requirements remain unverified; the normal equipment request may be rejected.
+                if not num(n) and k~="MainQuest" then return false end
             end
         end
         return true
@@ -2573,10 +2750,15 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
     local thresholds={}
     local fsList,chains,areas=tbl(c.FS_Weight),tbl(c.BT_Weight),tbl(c.BT_Training)
     out.fsLoaded=#fsList>0; out.btLoaded=#areas>0 and #chains>0
+    out.btData=num(d.BodyToughness); out.fsData=num(d.FistStrength)
+    out.areaCount=#areas; out.chainCount=#chains; out.fsCount=#fsList
+    out.hasBTTool=hasBTTool
+    out.questKnown=num(q)
     if num(d.FistStrength) and out.fsLoaded then
         for i,w in ipairs(fsList) do
             if type(w)=="table" and (fsChoice==nil or fsChoice==i) and meets(w.Req,true) then
-                out.fs={tier=i,req=w.Req.FistStrength or 0}
+                local req=trainingDisplay.fsWeights[i] or w.Req.FistStrength
+                if num(req) and d.FistStrength>=req then out.fs={tier=i,req=req} end
             end
         end
     end
@@ -2594,9 +2776,8 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
                     else
                         if not hasBTTool or tier>4 or not num(w.AreaStartBT) or w.AreaStartBT<=0 or not num(w.GiveMulti) then return end
                         if w.Req~=nil and not meets(w.Req,true) then return end
-                        threshold=w.AreaStartBT*2.65^(i-1)
                         local ref=trainingDisplay.bt[tier+1] and trainingDisplay.bt[tier+1][i]
-                        if num(ref) then threshold=math.max(threshold,ref) end
+                        threshold=num(ref) and ref or w.AreaStartBT*2.65^(i-1)
                         score=w.GiveMulti*2^(i-1)
                     end
                     if num(a.Req.BodyToughness) then threshold=math.max(threshold,a.Req.BodyToughness) end
@@ -2643,33 +2824,113 @@ end
 chainButton=button(plannerPanel,"Chains: Auto",function()
     trainingDisplay.selectChain(cycle(chainChoice,maxTier("BT_Weight")))
 end)
+function trainingDisplay.selectWeight(tier)
+    fsChoice=tier
+    fsButton.Text="FS weight: "..tierText(fsChoice)
+    if fsChoice~=nil then trainingDisplay.weight=fsChoice end
+    trainingDisplay.sync(); redraw()
+end
 fsButton=button(plannerPanel,"FS weight: Auto",function()
-    fsChoice=cycle(fsChoice,maxTier("FS_Weight")); fsButton.Text="FS weight: "..tierText(fsChoice); if fsChoice~=nil then trainingDisplay.weight=fsChoice; trainingDisplay.sync(); redraw() end
+    trainingDisplay.selectWeight(cycle(fsChoice,maxTier("FS_Weight")))
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
-local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
-local planNote=text(plannerPanel,"BT Auto Train restores Chains and the eligible selected dumbbell in BT+FS after respawn. Server support is required.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,52)})
+local planNote=text(plannerPanel,"BT+FS restores both tools; BT zone travel requires Chains confirmation, not FS confirmation. FS alone restores its dumbbell without zone travel. GUI values may be rounded.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planDiagnostics=text(plannerPanel,"Training data: loading",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,68)})
+-- GUI readings may be rounded. A stat-based plan does not prove server eligibility.
+local function attachPlanReadings(plan,d,readings)
+    local function pick(field,key)
+        local raw=d and d[field]
+        if type(raw)=="number" and statAPI.finite(raw)~=nil and raw>=0 then
+            return {number=raw,display=statAPI.format(raw),source="ClientPlrData"}
+        end
+        local v=readings[key]
+        if v and type(v.number)=="number" and statAPI.finite(v.number)~=nil and v.number>=0 then
+            return {number=v.number,display=v.display or statAPI.format(v.number),source=v.source=="PrivateStats" and "PrivateStats" or "GUI fallback"}
+        end
+        return {source="missing"}
+    end
+    plan.btReading=pick("BodyToughness","BTTxt")
+    plan.fsReading=pick("FistStrength","FSTxt")
+    return plan
+end
+local function fsReference(plan)
+    local value=plan.fsReading.number
+    if value==nil then return "FS: stat unavailable" end
+    local wanted=plan.fsChoice
+    if wanted==0 then return "FS: no weights selected" end
+    local best
+    for i,req in ipairs(trainingDisplay.fsWeights) do
+        if type(req)=="number" and req>0 and req<math.huge and value>=req then best=i end
+    end
+    local tier=wanted or best
+    if not tier then
+        local req=trainingDisplay.fsWeights[1]
+        return "FS: "..amount(value).." | Stage I requires "..amount(req).." (ref)"
+    end
+    local req=trainingDisplay.fsWeights[tier]
+    if type(req)~="number" then return "FS: selected weight requirement unavailable" end
+    if value<req then
+        return "FS: "..amount(value).." | Weight "..tier.." requires "..amount(req).." | Remaining "..amount(req-value).." (ref)"
+    end
+    return "FS: "..amount(value).." | Weight "..tier.." | "..amount(req).." FS (stat eligible; quest/equip unverified)"
+end
 local function currentPlan(d)
     local ch=player.Character
     local backpack=player:FindFirstChildOfClass("Backpack")
     local hasTool=(backpack and backpack:FindFirstChild("BTWeight")) or (ch and ch:FindFirstChild("BTWeight"))
-    return planTraining(d,dataModule,chainChoice,fsChoice,not not hasTool)
+    local readings=statAPI.readMonitor()
+    local resolved={}
+    for k,v in pairs(getTable(d)) do resolved[k]=v end
+    for key,field in pairs({FSTxt="FistStrength",BTTxt="BodyToughness"}) do
+        local v=readings[key]
+        if v and type(v.number)=="number" and statAPI.finite(v.number)~=nil and v.number>=0 then
+            if type(resolved[field])~="number" or v.source=="PrivateStats" then resolved[field]=v.number end
+        end
+    end
+    -- A replicated quest value may not exist in this game version. Only accept the
+    -- exact MainQuest.No schema and an actual nonnegative integer value; never invent it.
+    local q=getTable(getTable(resolved.QuestData).MainQuest).No
+    local questSource="missing"
+    if type(q)=="number" and q>=0 and q<math.huge and q%1==0 then
+        questSource="ClientPlrData"
+    else
+        local function replicatedQuest(parent)
+            local qd=parent and parent:FindFirstChild("QuestData")
+            local mq=qd and qd:FindFirstChild("MainQuest")
+            local no=mq and mq:FindFirstChild("No")
+            if no and (no:IsA("IntValue") or no:IsA("NumberValue")) then
+                local n=no.Value
+                if type(n)=="number" and n>=0 and n<math.huge and n%1==0 then return n end
+            end
+        end
+        local n=replicatedQuest(player)
+        if n==nil then n=replicatedQuest(player:FindFirstChild("PrivateStats")) end
+        if n~=nil then
+            resolved.QuestData={MainQuest={No=n}}
+            questSource="Replicated QuestData"
+        end
+    end
+    local plan=planTraining(resolved,dataModule,chainChoice,fsChoice,not not hasTool)
+    plan.questSource=questSource
+    return attachPlanReadings(plan,d,readings)
 end
 trainingDisplay.getBTPlan=function() return currentPlan(getData()) end
 local function renderWeightPlan(d)
     local plan=currentPlan(d)
     local b,f=plan.bt,plan.fs
+    planDiagnostics.Text="Stat sources: BT "..plan.btReading.source.." | FS "..plan.fsReading.source.."\nQuest: "..(plan.questKnown and ("OK ("..plan.questSource..")") or "unknown / unverified").." | Config: BT zones "..plan.areaCount.." | Chains "..plan.chainCount.." | Dumbbells "..plan.fsCount.." | BT tool "..(plan.hasBTTool and "OK" or "missing")
     planBT.Text=b and ("BT: Zone "..b.zone.." | "..amount(b.req).." BT | "..(b.tier==0 and "No chains" or "Chains "..b.tier).." | Guide x"..amount(b.score)) or (plan.btLoaded and "BT: no eligible combination" or "BT: waiting for training configuration")
     if b and not plan.btLoaded then planBT.Text=planBT.Text.." (Chains data pending)" end
     if not b then
-        local reading=statAPI.readMonitor().BTTxt
-        local view=trainingDisplay.btView(reading and reading.number,plan)
+        local reading=plan.btReading
+        local view=trainingDisplay.btView(reading.number,plan)
         local label=view.tier==0 and "No chains" or "Chains "..view.tier
         if reading and reading.number then
-            planBT.Text="BT: "..reading.display.." | "..label.." | "..(view.best and ("Zone "..view.best.id:sub(2).." (ref)") or "No eligible zone (ref)").." | live plan unavailable"
+            planBT.Text="BT: "..reading.display.." | "..label.." | "..(view.best and ("Zone "..view.best.id:sub(2).." (ref)") or "No eligible zone (ref)").." | waiting for stat/config/tool eligibility"
         end
     end
-    planFS.Text=fsChoice==0 and "FS: no weights selected" or (f and ("FS: Weight "..f.tier.." | "..amount(f.req).." FS") or (plan.fsLoaded and "FS: no eligible weight" or "FS: waiting for weight configuration"))
+    planFS.Text=fsChoice==0 and "FS: no weights selected" or (f and ("FS: Weight "..f.tier.." | "..amount(f.req).." FS (stat eligible; server confirmation pending)") or fsReference(plan))
 end
 
 local function visual(ch,n) if not ch then return "Unknown" end; return ch:FindFirstChild(n) and "Present" or "Not present" end
@@ -2731,15 +2992,24 @@ end
 -- Only access the existing client modules once game initialization is visible.
 -- If not exposed in this environment, fall back to UI data or unknown.
 lifecycle.spawn(function()
-    local attempted=false
+    local loadingModules=false
+    local lastAttempt=-math.huge
     while alive and gui.Parent do
-        if not attempted and Rep:FindFirstChild("Modules") and getData() and type(getData().FistStrength)=="number" then
-            attempted=true
+        local modules=Rep:FindFirstChild("Modules")
+        local _,_,uiReady=statAPI.readMonitor()
+        if not loadingModules and (not dataModule or not itemModule) and modules and (getData() or uiReady) and time()-lastAttempt>=15 then
+            loadingModules=true; lastAttempt=time()
             lifecycle.spawn(function()
-                local modules=Rep:FindFirstChild("Modules")
-                if not modules then return end
-                local function safeRequire(name) local m=modules:FindFirstChild(name); if m and m:IsA("ModuleScript") then local ok,v=pcall(require,m); if ok and type(v)=="table" then return v end end end
-                itemModule=safeRequire("ItemConfig"); dataModule=safeRequire("ClientDataStorage_Module")
+                local function safeRequire(name)
+                    local m=modules:FindFirstChild(name)
+                    if m and m:IsA("ModuleScript") then
+                        local ok,v=pcall(require,m)
+                        if ok and type(v)=="table" then return v end
+                    end
+                end
+                if not dataModule then dataModule=safeRequire("ClientDataStorage_Module") end
+                if not itemModule then itemModule=safeRequire("ItemConfig") end
+                loadingModules=false
             end)
         end
         local ok,err=pcall(renderMonitors)
@@ -3241,7 +3511,7 @@ do
     local oldSync=trainingDisplay.sync
     trainingDisplay.sync=function() oldSync(); sync() end
     bt=button(r,"",function() trainingDisplay.selectChain((trainingDisplay.chain+1)%5) end,{Size=sz})
-    fs=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; trainingDisplay.sync(); redraw() end,{Size=sz})
+    fs=button(r,"",function() trainingDisplay.selectWeight((trainingDisplay.weight+1)%8) end,{Size=sz})
     sync(); text(sec,"BT selection is shared with Auto Train. Reference thresholds do not confirm equipped weight or server eligibility.",11,{TextWrapped=true,Size=UDim2.new(1,0,0,32),TextColor3=C.dim})
 end
 for _,k in ipairs({"FS","BT","PP"}) do
