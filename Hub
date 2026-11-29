@@ -1,4 +1,4 @@
--- Nacho Hub V2.19 Sphere Modes. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.20 BT Threshold Buffer. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.19",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.20",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -792,6 +792,16 @@ local trainingDisplay={chain=0,weight=0,autoMode=nil,chainAdvance=true,
         {150e18,397.5e18,1.053e21,2.791e21,7.397e21,19.60e21,51.94e21,137.6e21},
         {399.9e21,1.059e24,2.808e24,7.443e24,19.72e24,52.27e24,138.5e24,367.0e24}},
     fsWeights={3e14,3e16,3e18,3e20,3e22,3e24,3e26},fsZones={19,1e5,1e9,1e11,1e13}}
+-- BT auto travel: wait for the next four-significant-digit display step.
+-- Keep reference requirements intact; do not apply this to FS or PP.
+function trainingDisplay.safeBT(req)
+    if type(req)~="number" or req~=req or req<=0 or req==math.huge then return req end
+    local step=10^math.max(0,math.floor(math.log(req)/math.log(10)+1e-12)-3)
+    local units=math.floor(req/step+1e-9)+1
+    -- Reparse decimal scientific notation to match the GUI stat parser at the boundary.
+    local target=tonumber(string.format("%.0f",units).."e"..tostring(math.floor(math.log(step)/math.log(10)+0.5)))
+    return target and target>req and target or req+step
+end
 -- Read-only BT milestone preview, independent of module readiness or equip state.
 function trainingDisplay.btProgress(value,tier)
     if type(value)~="number" or value~=value or value<0 or value==math.huge then return nil,nil end
@@ -799,7 +809,7 @@ function trainingDisplay.btProgress(value,tier)
     if not col then return nil,nil end
     local best,nxt
     for i,base in ipairs(col) do
-        local req=tier==0 and base*4 or base
+        local req=trainingDisplay.safeBT(tier==0 and base*4 or base)
         local m={id="b"..i,training=req}
         if byId(m.id) then
             if value>=req then best=m else nxt=m; break end
@@ -819,7 +829,7 @@ function trainingDisplay.nextChain(tier,zone,choice)
     local nextCol=trainingDisplay.bt[tier+2]
     if not trainingDisplay.chainAdvance or choice==0 or not col or not nextCol or zone~=#col then return nil end
     if not byId("b1") then return nil end
-    return {id="b1",training=nextCol[1],kind="chain",tier=tier+1}
+    return {id="b1",training=trainingDisplay.safeBT(nextCol[1]),kind="chain",tier=tier+1}
 end
 function trainingDisplay.btView(value,plan)
     local chosen=plan and plan.bt
@@ -833,7 +843,7 @@ function trainingDisplay.btView(value,plan)
         local start=choice or 0
         tier=start
         for i=math.max(1,start),4 do
-            if value>=trainingDisplay.bt[i+1][1] then tier=i end
+            if value>=trainingDisplay.safeBT(trainingDisplay.bt[i+1][1]) then tier=i end
         end
     end
     local best,nxt=trainingDisplay.btProgress(value,tier)
@@ -907,7 +917,7 @@ local milestones = {
     BTTxt={}
 }
 for i,n in ipairs({100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}) do
-    milestones.BTTxt[i]={id="b"..i,single=n/20,training=n*4}
+    milestones.BTTxt[i]={id="b"..i,single=n/20,training=trainingDisplay.safeBT(n*4)}
 end
 local function milestone(key,value,threshold)
     if value==nil then return nil,nil end
@@ -2831,6 +2841,7 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
                     end
                     if num(a.Req.BodyToughness) then threshold=math.max(threshold,a.Req.BodyToughness) end
                     if not num(threshold) or not num(score) or not meets(a.Req,true,true) then return end
+                    threshold=trainingDisplay.safeBT(threshold)
                     thresholds[tier]=thresholds[tier] or {}
                     thresholds[tier][i]=threshold
                     if d.BodyToughness<threshold then return end
@@ -2898,7 +2909,7 @@ fsButton=button(plannerPanel,"FS weight: Auto",function()
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
 local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,52)})
-local planNote=text(plannerPanel,"Auto Upgrade Chains: I → II at 60Qa, II → III at 150Qi, III → IV at 399.9Sx. A selected tier is the starting tier; None remains fixed. BT travel waits for Chains confirmation.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planNote=text(plannerPanel,"Auto Upgrade Chains: I → II above 60Qa, II → III above 150Qi, III → IV above 399.9Sx (one display step). Selected tier is the starting tier; None stays fixed. BT travel waits for Chains confirmation.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
 local planDiagnostics=text(plannerPanel,"Training data: loading",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,68)})
 -- GUI readings may be rounded. A stat-based plan does not prove server eligibility.
 local function attachPlanReadings(plan,d,readings)
