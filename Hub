@@ -1,4 +1,4 @@
--- Nacho Hub V2.9 BT Training Recovery. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.10 BT Progress Fix. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.9",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.10",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -768,6 +768,31 @@ local trainingDisplay={chain=0,weight=0,autoMode=nil,
         {150e18,397.5e18,1.053e21,2.791e21,7.397e21,19.60e21,51.94e21,137.6e21},
         {399.9e21,1.059e24,2.808e24,7.443e24,19.72e24,52.27e24,138.5e24,367.0e24}},
     fsWeights={3e14,3e16,3e18,3e20,3e22,3e24,3e26},fsZones={19,1e5,1e9,1e11,1e13}}
+-- Read-only BT milestone preview, independent of module readiness or equip state.
+function trainingDisplay.btProgress(value,tier)
+    if type(value)~="number" or value~=value or value<0 or value==math.huge then return nil,nil end
+    local col=trainingDisplay.bt[(tier or 0)+1]
+    if not col then return nil,nil end
+    local best,nxt
+    for i,base in ipairs(col) do
+        local req=tier==0 and base*4 or base
+        local m={id="b"..i,training=req}
+        if byId(m.id) then
+            if value>=req then best=m else nxt=m; break end
+        end
+    end
+    return best,nxt
+end
+function trainingDisplay.btView(value,plan)
+    local chosen=plan and plan.bt
+    local tier=plan and plan.choice
+    if tier==nil then tier=chosen and chosen.tier or trainingDisplay.chain end
+    if chosen and chosen.tier==tier then
+        return {tier=tier,best={id="b"..chosen.zone,training=chosen.req},nxt=chosen.next,reference=false}
+    end
+    local best,nxt=trainingDisplay.btProgress(value,tier)
+    return {tier=tier,best=best,nxt=nxt,reference=true}
+end
 -- Read-only FS milestones after the final 10T reference zone.
 -- These describe stat eligibility, not ownership, quest completion or equip state.
 function trainingDisplay.fsWeightProgress(value)
@@ -816,7 +841,7 @@ do
         b1.Text=trainingDisplay.chain==0 and "BT: No chain" or "BT: Chain "..trainingDisplay.chain
         b2.Text=trainingDisplay.weight==0 and "FS: No weight" or "FS: Weight "..trainingDisplay.weight
     end
-    b1=button(r,"",function() trainingDisplay.chain=(trainingDisplay.chain+1)%5; sync(); redraw() end,{Size=sz})
+    b1=button(r,"",function() local t=(trainingDisplay.chain+1)%5; if trainingDisplay.selectChain then trainingDisplay.selectChain(t) else trainingDisplay.chain=t; sync(); redraw() end end,{Size=sz})
     b2=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; sync(); redraw() end,{Size=sz})
     trainingDisplay.sync=sync; sync()
 end
@@ -1582,11 +1607,18 @@ local function buildProgress()
             return m and (btZoneLabel(m.id).." — "..api.format(m.training).." BT") or "unknown"
         end
         local fsTier=plan and (plan.fsChoice==0 and 0 or (plan.fs and plan.fs.tier))
-        comboNote.Text=(tier==0 and "No Chains" or "Chains "..tier).." | "..(mode=="BT+FS" and (fsTier and ("Dumbbell "..fsTier) or "Waiting for eligible FS weight") or "Adaptive BT zone / weight")
-        eligible.Text="Eligible zone: "..(best and btText(best) or "none")
-        nextLabel.Text=following and ("Next zone: "..btText(following)) or (number and best and "Highest zone for selected weight" or "Waiting for BT data")
-        currentZone.Text="Current zone: "..btZoneLabel(detected)
-        renderProgress(number,following,best~=nil and following==nil)
+        -- Preview the selected weight even if live configuration/eligibility is unavailable.
+        -- Keep best/following/tier above unchanged for the existing managed training logic.
+        do
+            local view=trainingDisplay.btView(number,plan)
+            local label=view.tier==0 and "No Chains" or "Chains "..view.tier
+            local fsLabel=fsTier and (fsTier==0 and "No dumbbell" or "Dumbbell "..fsTier) or "Waiting for eligible FS weight"
+            comboNote.Text=label..(view.reference and " (reference; equip not verified)" or " (plan)").." | "..(mode=="BT+FS" and fsLabel or "BT zone / weight")
+            eligible.Text="Eligible zone: "..(view.best and btText(view.best) or "none")..(view.reference and " (ref)" or "")
+            nextLabel.Text=view.nxt and ("Next zone: "..btText(view.nxt)) or (number and view.best and "Highest zone for selected weight" or "Waiting for BT data")
+            currentZone.Text="Current zone: "..btZoneLabel(detected)
+            renderProgress(number,view.nxt,view.best~=nil and view.nxt==nil)
+        end
         returnPanel.Visible=true; showMilestone(returnEligible,returnNext,number,"single")
         for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
         local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
@@ -2602,8 +2634,14 @@ local chainButton,fsButton
 local function tierText(v) return v==nil and "Auto" or (v==0 and "None" or tostring(v)) end
 local function cycle(v,n) if v==nil then return 0 elseif v<n then return v+1 else return nil end end
 local function maxTier(key) return key=="BT_Weight" and 4 or 7 end
+function trainingDisplay.selectChain(tier)
+    chainChoice=tier
+    chainButton.Text="Chains: "..tierText(chainChoice)
+    if chainChoice~=nil then trainingDisplay.chain=chainChoice end
+    trainingDisplay.sync(); redraw()
+end
 chainButton=button(plannerPanel,"Chains: Auto",function()
-    chainChoice=cycle(chainChoice,maxTier("BT_Weight")); chainButton.Text="Chains: "..tierText(chainChoice); if chainChoice~=nil then trainingDisplay.chain=chainChoice; trainingDisplay.sync(); redraw() end
+    trainingDisplay.selectChain(cycle(chainChoice,maxTier("BT_Weight")))
 end)
 fsButton=button(plannerPanel,"FS weight: Auto",function()
     fsChoice=cycle(fsChoice,maxTier("FS_Weight")); fsButton.Text="FS weight: "..tierText(fsChoice); if fsChoice~=nil then trainingDisplay.weight=fsChoice; trainingDisplay.sync(); redraw() end
@@ -2623,6 +2661,14 @@ local function renderWeightPlan(d)
     local b,f=plan.bt,plan.fs
     planBT.Text=b and ("BT: Zone "..b.zone.." | "..amount(b.req).." BT | "..(b.tier==0 and "No chains" or "Chains "..b.tier).." | Guide x"..amount(b.score)) or (plan.btLoaded and "BT: no eligible combination" or "BT: waiting for training configuration")
     if b and not plan.btLoaded then planBT.Text=planBT.Text.." (Chains data pending)" end
+    if not b then
+        local reading=statAPI.readMonitor().BTTxt
+        local view=trainingDisplay.btView(reading and reading.number,plan)
+        local label=view.tier==0 and "No chains" or "Chains "..view.tier
+        if reading and reading.number then
+            planBT.Text="BT: "..reading.display.." | "..label.." | "..(view.best and ("Zone "..view.best.id:sub(2).." (ref)") or "No eligible zone (ref)").." | live plan unavailable"
+        end
+    end
     planFS.Text=fsChoice==0 and "FS: no weights selected" or (f and ("FS: Weight "..f.tier.." | "..amount(f.req).." FS") or (plan.fsLoaded and "FS: no eligible weight" or "FS: waiting for weight configuration"))
 end
 
@@ -3136,14 +3182,10 @@ local function progressFor(k,v)
     local value=v[k]
     if type(value)~="number" then return nil end
     local best,nxt
-    if k=="BT" and (trainingDisplay.autoMode=="BT" or trainingDisplay.autoMode=="BT+FS") and trainingDisplay.getBTPlan then
-        local plan=trainingDisplay.getBTPlan(); local b=plan and plan.bt
-        if b then best={id="b"..b.zone,training=b.req}; nxt=b.next end
-    elseif k=="BT" and trainingDisplay.chain>0 then
-        for i,req in ipairs(trainingDisplay.bt[trainingDisplay.chain+1]) do
-            local m={id="b"..i,training=req}
-            if byId(m.id) then if value>=req then best=m else nxt=m; break end end
-        end
+    if k=="BT" then
+        local plan=trainingDisplay.getBTPlan and trainingDisplay.getBTPlan()
+        local view=trainingDisplay.btView(value,plan)
+        best,nxt=view.best,view.nxt
     else best,nxt=milestone(k.."Txt",value,"training") end
     local weights=k=="FS" and trainingDisplay.fsWeightProgress(value)
     if weights then nxt=weights.nxt end
@@ -3198,9 +3240,9 @@ do
     end
     local oldSync=trainingDisplay.sync
     trainingDisplay.sync=function() oldSync(); sync() end
-    bt=button(r,"",function() trainingDisplay.chain=(trainingDisplay.chain+1)%5; trainingDisplay.sync(); redraw() end,{Size=sz})
+    bt=button(r,"",function() trainingDisplay.selectChain((trainingDisplay.chain+1)%5) end,{Size=sz})
     fs=button(r,"",function() trainingDisplay.weight=(trainingDisplay.weight+1)%8; trainingDisplay.sync(); redraw() end,{Size=sz})
-    sync(); text(sec,"Display selection only; choose Chains in Auto Train for automatic BT equipment.",11,{TextWrapped=true,Size=UDim2.new(1,0,0,32),TextColor3=C.dim})
+    sync(); text(sec,"BT selection is shared with Auto Train. Reference thresholds do not confirm equipped weight or server eligibility.",11,{TextWrapped=true,Size=UDim2.new(1,0,0,32),TextColor3=C.dim})
 end
 for _,k in ipairs({"FS","BT","PP"}) do
     local l=text(trainPanel,k..": —",13,{TextWrapped=true,Size=UDim2.new(1,0,0,k=="FS" and 64 or 40)})
