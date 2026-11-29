@@ -1,4 +1,4 @@
--- Nacho Hub V2.6 FS Weight Progress. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.8 Sphere Cooldown. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.6",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.8",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -2235,7 +2235,26 @@ do
         positionNote.Text=string.format("Position: %.1f, %.1f, %.1f",chosenPosition.X,chosenPosition.Y,chosenPosition.Z)
         say("Sphere position selected")
     end)
-    text(sphere,"Fixed world point | Cooldown: 1.5s",12,{TextColor3=C.dim})
+    local sphereInterval=1.5
+    do
+        text(sphere,"Sphere interval (seconds)",12,{TextColor3=C.dim})
+        local intervalInput=field(sphere,"0.5 - 60 seconds","1.5",{Name="SphereInterval"})
+        local intervalNote=text(sphere,"0.5 - 60 seconds. Enter or click outside to apply.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
+        local function intervalText()
+            return (string.format("%.2f",sphereInterval):gsub("0+$",""):gsub("%.$",""))
+        end
+        connect(intervalInput.FocusLost,function()
+            local value=tonumber((intervalInput.Text:gsub(",",".")))
+            if not value or value~=value or value<0.5 or value>60 then
+                intervalInput.Text=intervalText()
+                intervalNote.Text="Invalid interval. Enter 0.5 - 60 seconds."
+                return
+            end
+            sphereInterval=math.floor(value*100+0.5)/100
+            intervalInput.Text=intervalText()
+            intervalNote.Text="Applied: "..intervalText().."s. Takes effect after the current wait."
+        end)
+    end
     setSphere=toggle(sphere,"Auto Sphere",false,function(on)
         if not on then stopSphere(); return end
         if not chosenPosition then stopSphere("Choose a position first"); return end
@@ -2253,7 +2272,7 @@ do
                     sphereStatus.Text="Status: request sent"
                 end)
                 if not ok then stopSphere("Error"); say("Auto Sphere: "..tostring(err)); break end
-                task.wait(1.5)
+                task.wait(sphereInterval)
             end
         end)
     end)
