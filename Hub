@@ -1,4 +1,4 @@
--- Nacho Hub V2.16 Weight Stage Recovery. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.17 BT Zone Coordinates. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.16",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.17",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -709,7 +709,7 @@ add("p7","Psychic","Psychic 1Sx",-2612.35425,5568.24219,-545.943542,1e21)
 add("p8","Psychic","Psychic 250Sx",-2648.24512,5580.02686,-435.617157,2.5e23)
 add("p9","Psychic","Psychic 60Sp",-2631.78784,5550.77441,-504.055176,6e25)
 add("p10","Psychic","Psychic 15Oc",-2742.36353,5634.81445,-538.53833,1.5e28)
-add("b1","Body","Body 100",365,249,-445,399); add("b2","Body","Body 10K",349,263,-490,39999); add("b3","Body","Body 100K",1640,258,2244,399999); add("b4","Body","Body 1M",-2307,976,1068,3999999); add("b5","Body","Body 10M",-2024,714,-1860,39999999); add("b6","Body","Body 1B",-254,286,980,3999999999); add("b7","Body","Body 100B",-271,279,991,399999999999); add("b8","Body","Body 10T",-279,279,1007,39999999999999)
+add("b1","Body","Body 100",365,249,-445,399); add("b2","Body","Body 10K",349,263,-490,39999); add("b3","Body","Body 100K",1640,258,2244,399999); add("b4","Body","Body 1M",-2307,976,1068,3999999); add("b5","Body","Body 10M",-2024,714,-1860,39999999); add("b6","Body","Body 1B",-254,286,980,3999999999); add("b7","Body","Body 100B",-271,279,991,399999999999); add("b8","Body","Body 10T",-281.43045,283.582733,1006.6073,39999999999999)
 local function byId(id) for _,z in ipairs(zones) do if z.id==id then return z end end end
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<1e9 end
 local function validColor(s) return type(s)=="string" and s:match("^#%x%x%x%x%x%x$")~=nil end
@@ -743,6 +743,12 @@ local function decodeConfig(raw)
             end
             table.insert(result,insertAt,table.clone(default))
             seen[id]=true
+        end
+    end
+    -- Migrate the former built-in 10T BT point, preserving other saved edits.
+    for _, entry in ipairs(result) do
+        if entry.id=="b8" and entry.x==-279 and entry.y==279 and entry.z==1007 then
+            entry.x,entry.y,entry.z=-281.43045,283.582733,1006.6073
         end
     end
     if #result>300 then return false end
