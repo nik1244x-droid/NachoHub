@@ -1,4 +1,4 @@
--- Nacho Hub V2.17 BT Zone Coordinates. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.18 Chain Progression. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.17",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.18",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -785,7 +785,7 @@ local function refreshEditor()
     if not z then nameBox.Text=""; coordBox.Text=""; colorBox.Text="#E65361"; zoneInfo.Text="No selected zone"; return end
     nameBox.Text=z.name; coordBox.Text=coords(z); colorBox.Text=z.color; zoneInfo.Text="Category: "..z.cat.."  |  ID: "..z.id; refreshReturn()
 end
-local trainingDisplay={chain=0,weight=0,autoMode=nil,
+local trainingDisplay={chain=0,weight=0,autoMode=nil,chainAdvance=true,
     bt={{100,1e4,1e5,1e6,1e7,1e9,1e11,1e13},
         {25e12,66.25e12,175.5e12,465.2e12,1.232e15,3.267e15,8.657e15,22.94e15},
         {60e15,159e15,421.3e15,1.116e18,2.958e18,7.841e18,20.77e18,55.06e18},
@@ -807,14 +807,37 @@ function trainingDisplay.btProgress(value,tier)
     end
     return best,nxt
 end
+-- A positive manual selection is the starting tier while promotion is enabled.
+-- Explicit No Chains remains pinned; disabling promotion restores fixed-tier selection.
+function trainingDisplay.chainAllowed(tier,choice)
+    if choice==nil then return true end
+    if choice==0 or not trainingDisplay.chainAdvance then return tier==choice end
+    return tier>=choice
+end
+function trainingDisplay.nextChain(tier,zone,choice)
+    local col=trainingDisplay.bt[tier+1]
+    local nextCol=trainingDisplay.bt[tier+2]
+    if not trainingDisplay.chainAdvance or choice==0 or not col or not nextCol or zone~=#col then return nil end
+    if not byId("b1") then return nil end
+    return {id="b1",training=nextCol[1],kind="chain",tier=tier+1}
+end
 function trainingDisplay.btView(value,plan)
     local chosen=plan and plan.bt
-    local tier=plan and plan.choice
-    if tier==nil then tier=chosen and chosen.tier or trainingDisplay.chain end
-    if chosen and chosen.tier==tier then
-        return {tier=tier,best={id="b"..chosen.zone,training=chosen.req},nxt=chosen.next,reference=false}
+    local choice=plan and plan.choice
+    if chosen then
+        return {tier=chosen.tier,best={id="b"..chosen.zone,training=chosen.req},nxt=chosen.next,reference=false}
+    end
+    local tier=choice or trainingDisplay.chain
+    -- The fallback is only a reference; the actual planner still checks configuration.
+    if trainingDisplay.chainAdvance and choice~=0 and type(value)=="number" then
+        local start=choice or 0
+        tier=start
+        for i=math.max(1,start),4 do
+            if value>=trainingDisplay.bt[i+1][1] then tier=i end
+        end
     end
     local best,nxt=trainingDisplay.btProgress(value,tier)
+    if best and not nxt then nxt=trainingDisplay.nextChain(tier,tonumber(best.id:sub(2)),choice) end
     return {tier=tier,best=best,nxt=nxt,reference=true}
 end
 -- Read-only FS milestones after the final 10T reference zone.
@@ -832,6 +855,9 @@ function trainingDisplay.fsWeightProgress(value)
 end
 function trainingDisplay.milestoneLabel(m,format)
     if not m then return "—" end
+    if m.kind=="chain" then
+        return "Chains "..(({"I","II","III","IV"})[m.tier] or tostring(m.tier)).." / Zone 1 — "..format(m.training).." BT"
+    end
     if m.kind=="weight" then
         return "Dumbbell "..(({"I","II","III","IV","V","VI","VII"})[m.tier] or tostring(m.tier)).." — "..format(m.training).." FS"
     end
@@ -1447,7 +1473,7 @@ local function buildProgress()
     local comboNote=text(trainingPanel,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local function isBTMode() return mode=="BT" or mode=="BT+FS" end
     -- Submit weight requests once per stage, and wait for the game response.
-    local equip={character=nil, confirmed=nil, pending=nil, failed=nil}
+    local equip={character=nil, confirmed=nil, pending=nil, failed=nil, plannedTier=nil}
     local fsEquip={character=nil,requested=nil,ack=false,started=nil,failed=nil}
     local toolBatch={character=nil,attempted={},readyAt={},lastRequest=-math.huge}
     local function resetTools(ch)
@@ -1519,7 +1545,7 @@ local function buildProgress()
         fsEquip.character=ch; fsEquip.requested=nil; fsEquip.ack=false; fsEquip.started=nil; fsEquip.failed=nil
     end
     local function resetEquip(ch)
-        equip.character=ch; equip.confirmed=nil; equip.pending=nil; equip.failed=nil
+        equip.character=ch; equip.confirmed=nil; equip.pending=nil; equip.failed=nil; equip.plannedTier=nil
     end
     local function sameAmount(a,b)
         return type(a)=="number" and type(b)=="number" and math.abs(a-b)<=math.max(1,math.abs(b))*1e-8
@@ -1735,6 +1761,7 @@ local function buildProgress()
             trainingDisplay.chain=tier; trainingDisplay.sync(); redraw()
         end
         local function btText(m)
+            if m and m.kind=="chain" then return trainingDisplay.milestoneLabel(m,api.format) end
             return m and (btZoneLabel(m.id).." — "..api.format(m.training).." BT") or "unknown"
         end
         local fsTier=plan and (plan.fsChoice==0 and 0 or (plan.fs and plan.fs.tier))
@@ -1756,7 +1783,7 @@ local function buildProgress()
             end
             comboNote.Text=label..(view.reference and " (reference; equip not verified)" or " (plan)").." | "..(mode=="BT+FS" and fsLabel or "BT zone / weight")
             eligible.Text="Eligible zone: "..(view.best and btText(view.best) or "none")..(view.reference and " (ref)" or "")
-            nextLabel.Text=view.nxt and ("Next zone: "..btText(view.nxt)) or (number and view.best and "Highest zone for selected weight" or "Waiting for BT data")
+            nextLabel.Text=view.nxt and ((view.nxt.kind=="chain" and "Next Chain: " or "Next zone: ")..btText(view.nxt)) or (number and view.best and "Highest zone for selected weight" or "Waiting for BT data")
             currentZone.Text="Current zone: "..btZoneLabel(detected)
             renderProgress(number,view.nxt,view.best~=nil and view.nxt==nil)
         end
@@ -1764,7 +1791,7 @@ local function buildProgress()
         do
             local view=trainingDisplay.btView(number,plan)
             returnEligible.Text="Selected weight zone: "..btText(view.best)
-            returnNext.Text=view.nxt and ("Next zone: "..btText(view.nxt)) or "No further configured zone"
+            returnNext.Text=view.nxt and ((view.nxt.kind=="chain" and "Next Chain: " or "Next zone: ")..btText(view.nxt)) or "No further configured zone"
         end
         for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
         local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
@@ -1793,6 +1820,13 @@ local function buildProgress()
         if number==nil or not best then pending=nil; note("Waiting for readable BT / eligible zone"); return end
         if not plan or (not chosen and not plan.btLoaded and plan.choice~=0) then
             pending=nil; note("Waiting for adaptive Chains configuration"); return
+        end
+        if equip.plannedTier~=tier then
+            if equip.plannedTier~=nil then
+                pending=nil; failedId=nil
+                say("BT Chains plan: "..equip.plannedTier.." -> "..tier.." | "..btZoneLabel(best.id))
+            end
+            equip.plannedTier=tier
         end
         if pending then
             if detected==pending.id then
@@ -2792,13 +2826,21 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
                     thresholds[tier][i]=threshold
                     if d.BodyToughness<threshold then return end
                     local best=out.bt
-                    if not best or score>best.score or (score==best.score and threshold<best.req) then
+                    local better
+                    if not best then better=true
+                    elseif trainingDisplay.chainAdvance then
+                        -- Follow the supplied tier/zone ladder rather than comparing multipliers across tiers.
+                        better=tier>best.tier or (tier==best.tier and i>best.zone)
+                    else
+                        better=score>best.score or (score==best.score and threshold<best.req)
+                    end
+                    if better then
                         out.bt={tier=tier,zone=i,req=threshold,score=score,expected=w.AreaStartBT}
                     end
                 end
                 if chainChoice==nil or chainChoice==0 then consider(0,{}) end
                 for t,w in ipairs(chains) do
-                    if type(w)=="table" and (chainChoice==nil or chainChoice==t) then consider(t,w) end
+                    if type(w)=="table" and trainingDisplay.chainAllowed(t,chainChoice) then consider(t,w) end
                 end
             end
         end
@@ -2809,6 +2851,7 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
             local req=thresholds[b.tier] and thresholds[b.tier][i]
             if req and req>d.BodyToughness then b.next={id="b"..i,training=req}; break end
         end
+        if not b.next then b.next=trainingDisplay.nextChain(b.tier,b.zone,chainChoice) end
     end
     return out
 end
@@ -2819,16 +2862,21 @@ plannerPanel.LayoutOrder=1
 local chainChoice,fsChoice=nil,nil
 local chainButton,fsButton
 local function tierText(v) return v==nil and "Auto" or (v==0 and "None" or tostring(v)) end
+local function chainText() return "Chains: "..tierText(chainChoice)..(trainingDisplay.chainAdvance and chainChoice and chainChoice>0 and " (starting tier)" or "") end
 local function cycle(v,n) if v==nil then return 0 elseif v<n then return v+1 else return nil end end
 local function maxTier(key) return key=="BT_Weight" and 4 or 7 end
 function trainingDisplay.selectChain(tier)
     chainChoice=tier
-    chainButton.Text="Chains: "..tierText(chainChoice)
+    chainButton.Text=chainText()
     if chainChoice~=nil then trainingDisplay.chain=chainChoice end
     trainingDisplay.sync(); redraw()
 end
 chainButton=button(plannerPanel,"Chains: Auto",function()
     trainingDisplay.selectChain(cycle(chainChoice,maxTier("BT_Weight")))
+end)
+toggle(plannerPanel,"Auto Upgrade Chains",true,function(v)
+    trainingDisplay.chainAdvance=v
+    chainButton.Text=chainText()
 end)
 function trainingDisplay.selectWeight(tier)
     fsChoice=tier
@@ -2841,7 +2889,7 @@ fsButton=button(plannerPanel,"FS weight: Auto",function()
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
 local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,52)})
-local planNote=text(plannerPanel,"BT+FS restores both tools; BT zone travel requires Chains confirmation, not FS confirmation. FS alone restores its dumbbell without zone travel. GUI values may be rounded.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planNote=text(plannerPanel,"Auto Upgrade Chains: I → II at 60Qa, II → III at 150Qi, III → IV at 399.9Sx. A selected tier is the starting tier; None remains fixed. BT travel waits for Chains confirmation.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
 local planDiagnostics=text(plannerPanel,"Training data: loading",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,68)})
 -- GUI readings may be rounded. A stat-based plan does not prove server eligibility.
 local function attachPlanReadings(plan,d,readings)
