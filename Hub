@@ -1,4 +1,4 @@
--- Nacho Hub V2.20 BT Threshold Buffer. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.22 Anti-AFK and NPC Menus. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.20",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.22",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1316,19 +1316,37 @@ toggle(resp,"Quick respawn on death",false,function(v) quick=v; if not v then sk
 button(resp,"Quick respawn now",quickRespawn)
 do
     local antiAfk=false
-    local interval=540 -- 9 minutes
+    local interval=300 -- 5 minutes
     local generation=0
+    local function clickForActivity()
+        local vim
+        local ok,err=pcall(function()
+            vim=Instance.new("VirtualInputManager")
+            vim:SendMouseButtonEvent(0,0,0,true,game,0)
+            vim:SendMouseButtonEvent(0,0,0,false,game,0)
+        end)
+        if vim then
+            if not ok then pcall(function() vim:SendMouseButtonEvent(0,0,0,false,game,0) end) end
+            pcall(function() vim:Destroy() end)
+        end
+        return ok,err
+    end
     local function schedule(token)
         lifecycle.delay(interval,function()
             if not alive or not gui.Parent or not antiAfk or token~=generation then return end
-            local ok=pcall(function() local vu=game:GetService("VirtualUser"); vu:CaptureController(); vu:ClickButton2(Vector2.new(0,0)) end)
-            if not ok then showState("Anti-AFK","ERR"); say("Anti-AFK unavailable in this client") else showState("Anti-AFK","ON") end
+            local ok,err=clickForActivity()
+            if not ok then
+                showState("Anti-AFK","ERR")
+                say("Anti-AFK: VirtualInputManager unavailable: "..tostring(err))
+            else
+                showState("Anti-AFK","ON")
+            end
             if alive and gui.Parent and antiAfk and token==generation then schedule(token) end
         end)
     end
     toggle(resp,"Anti-AFK",false,function(v)
         antiAfk=v; generation=generation+1
-        say(v and "Anti-AFK enabled (every 9 minutes; client support required)" or "Anti-AFK off")
+        say(v and "Anti-AFK enabled (left click every 5 minutes; client support required)" or "Anti-AFK off")
         if v then schedule(generation) end
     end)
 end
@@ -3182,6 +3200,66 @@ for _,entry in ipairs(sections) do
             button(r,label,function() switch(target) end,{Size=sz,TextSize=12,LayoutOrder=j})
             searchEntries[#searchEntries+1]={target,label}
         end
+    end
+    if id=="NPC" then
+        -- Local shortcuts to the game's existing menus. No reward or purchase requests.
+        local function nativeScreen()
+            local screen=playerGui:FindFirstChild("ScreenGui")
+            if not screen or not screen:IsA("ScreenGui") or not screen.Enabled then
+                say("Native game UI is not ready")
+                return nil
+            end
+            return screen
+        end
+        local function minimizeForNativeMenu()
+            if main:GetAttribute("KeybindVisibility") then gui.Enabled=false; return end
+            minimized=true
+            local pos=miniPosition or Vector2.new(main.Position.X.Offset,main.Position.Y.Offset)
+            placeMini(pos.X,pos.Y)
+            main.Visible=false; mini.Visible=true; ensureIcon()
+        end
+        local function openNativeMenu(name,label)
+            local screen=nativeScreen(); if not screen then return end
+            local frame=screen:FindFirstChild(name)
+            if not frame or not frame:IsA("GuiObject") then
+                say(label..": native frame not found"); return
+            end
+            frame.Visible=true
+            say(label..": native menu opened")
+            minimizeForNativeMenu()
+        end
+        local shops,shopSize=row(panel,2); shops.LayoutOrder=10
+        button(shops,"ShopKeeper",function() openNativeMenu("ItemShop_Frame","ShopKeeper") end,{Size=shopSize,TextSize=12,LayoutOrder=1})
+        button(shops,"Shard Collector",function() openNativeMenu("CraftFrame","Shard Collector") end,{Size=shopSize,TextSize=12,LayoutOrder=2})
+        button(panel,"Main Quest / Claim status",function()
+            local screen=nativeScreen(); if not screen then return end
+            local quest=screen:FindFirstChild("MainQuestFrame")
+            if not quest or not quest:IsA("GuiObject") then say("Main Quest: native frame not found"); return end
+            for _,name in ipairs({"DailyQuestFrame","WeeklyQuestFrame","SpecialQuestFrame"}) do
+                local other=screen:FindFirstChild(name)
+                if other and other:IsA("GuiObject") then other.Visible=false end
+            end
+            quest.Visible=true
+            local total,ready=0,0
+            for i=1,5 do
+                local slot=quest:FindFirstChild("MaxFrame"..i)
+                if slot and slot:IsA("GuiObject") and slot.Visible then
+                    total=total+1
+                    local claim=slot:FindFirstChild("ClaimBtn")
+                    local progress=slot:FindFirstChild("ProgFrame")
+                    if claim and claim:IsA("GuiObject") and claim.Visible and progress and progress:IsA("GuiObject") and progress.Size.X.Scale>=1 then
+                        ready=ready+1
+                    end
+                end
+            end
+            local data=type(_G.ClientPlrData)=="table" and _G.ClientPlrData or nil
+            local questData=data and type(data.QuestData)=="table" and data.QuestData or nil
+            local mq=questData and type(questData.MainQuest)=="table" and questData.MainQuest or nil
+            local status=mq and mq.Done==true and " | Game reports quest done" or mq and mq.Done==false and " | Game reports quest incomplete" or " | Completion flag unavailable"
+            say("Main Quest: "..ready.."/"..total.." requirements shown complete"..status.."; use native quest controls or Sathopian")
+            minimizeForNativeMenu()
+        end,{LayoutOrder=11,TextSize=12})
+        text(panel,"Main Quest: opens native menu and reports completion. Collect through the game UI or Sathopian.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30),LayoutOrder=12})
     end
 end
 local backLinks={}
