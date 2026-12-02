@@ -1,4 +1,4 @@
--- Nacho Hub V2.22 Anti-AFK and NPC Menus. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.23 Concurrent Training and NPC Farm. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.22",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.23",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1439,7 +1439,7 @@ local function buildProgress()
     local api=statAPI
     local none=api.none
     local snapshot={}
-    local auto=page("Auto","Independent FS, BT and BT+FS recovery; PP zone progression.")
+    local auto=page("Auto","FS, BT, BT+FS and PP zone progression. NPC Stack can run alongside training.")
     local picker=section(auto,"Training stat")
     local choiceRow,choiceSize=row(picker,4)
     local key="FSTxt"
@@ -1828,10 +1828,7 @@ local function buildProgress()
             managedCharacter=ch; pending=nil; failedId=nil; managedLastMove=-math.huge; combinedError=nil
             resetEquip(ch); resetFS(ch); resetTools(ch)
         end
-        if npcFarmActive or npcCycleActive or returnEnabled then
-            pending=nil; failedId=nil
-            note(npcCycleActive and "Paused: NPC Zone Cycle active" or npcFarmActive and "Paused: NPC Stack active" or "Paused: turn off Return on Death first"); return
-        end
+        if returnEnabled then pending=nil; failedId=nil end
         if not root or not ch then pending=nil; note("Waiting for respawn"); return end
         if equip.character~=ch then resetEquip(ch) end
         if plan and plan.choice~=nil and plan.choice>0 and not chosen then
@@ -1876,6 +1873,9 @@ local function buildProgress()
         if not chainOK then
             note((chainMessage or "Waiting for Chains")..(mode=="BT+FS" and (" | "..(fsMessage or "FS ready")) or "")); return
         end
+        if returnEnabled then
+            note("Weights managed | Zone travel paused: Return on Death",true); return
+        end
         if detected~=best.id then
             if failedId==best.id then note("Arrival not confirmed; toggle Auto Train to retry"); return end
             if now-managedLastMove<.25 then note("Waiting for zone transition"); return end
@@ -1913,7 +1913,6 @@ local function buildProgress()
         for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
         local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
         if not monitorEnabled then note("Auto Train: OFF"); return end
-        if npcFarmActive or npcCycleActive or returnEnabled then note("Paused: disable other travel modes"); return end
         local ch=player.Character; local root=rootOf(player); local now=time()
         if ch~=managedCharacter then managedCharacter=ch; resetEquip(ch); resetFS(ch); resetTools(ch) end
         if not ch or not root then note("Waiting for respawn"); return end
@@ -1926,7 +1925,7 @@ local function buildProgress()
         while alive and gui.Parent do
             if managedTrainingActive and isBTMode() then renderManagedBT()
             elseif managedTrainingActive and mode=="FS" then renderManagedFS() end
-            if combinedReady and managedTrainingActive and mode=="BT+FS" and not npcFarmActive and not npcCycleActive and not returnEnabled then
+            if combinedReady and managedTrainingActive and mode=="BT+FS" and not returnEnabled then
                 local root=rootOf(player); local ch=player.Character
                 local nearby=btNearby(root)
                 if root and ch==managedCharacter and nearby and not ch:FindFirstChild("SPTS_BT_Weight") then
@@ -1941,93 +1940,59 @@ local function buildProgress()
         if isBTMode() then renderManagedBT(); return end
         if mode=="FS" then renderManagedFS(); return end
         combinedReady=false; comboFS.Visible=false; comboNote.Visible=false
-        local v=snapshot[key]; local number=v and v.number
+        local readings=api.readMonitor()
+        local v=readings.PPTxt; local number=v and v.number
+        local root=rootOf(player)
+        local ch=player.Character
         local detected=detectZone()
         local now=time()
-        if pending and now-pending.started>=0.75 then
-            local destination=byId(pending.id)
-            if detected==pending.id then
-                activeZoneId=pending.id
-                say("Auto confirmed: "..(destination and destination.name or pending.id))
-                pending=nil; failedId=nil
-            elseif now-pending.started>=3 then
-                failedId=pending.id
-                say("Auto transition not confirmed: "..(destination and destination.name or pending.id).."; toggle Auto to retry")
-                pending=nil
-            end
-        end
-        if not pending and detected and detected~=activeZoneId then
-            activeZoneId=detected; failedId=nil
-        end
-        if not monitorEnabled then activeZoneId=detected end
-        local active=activeZoneId and byId(activeZoneId)
+        local best,upcoming=milestone("PPTxt",number,"training")
+        currentStat.Text="PP: "..(v and v.display or none)
         currentZone.Text="Current zone: "..zoneText(detected)
-        autoNote.Text=monitorEnabled and "Waiting for next milestone" or "Auto Teleport: OFF"
-        autoNote.TextColor3=monitorEnabled and C.green or C.dim
-        local following,seen
-        if active then
-            for _,m in ipairs(milestones[key] or {}) do
-                if seen and byId(m.id) then following=m; break end
-                if m.id==activeZoneId then seen=true end
-            end
-        end
-        if monitorEnabled and (npcFarmActive or npcCycleActive) then
-            pending=nil; failedId=nil
-            autoNote.Text=npcCycleActive and "Training Auto paused: NPC Zone Cycle active" or "Training Auto paused: NPC Stack active"
-        elseif monitorEnabled then
-            if pending then
-                autoNote.Text="Verifying arrival: "..(byId(pending.id) and byId(pending.id).name or pending.id)
-            elseif not detected or not active then
-                autoNote.Text="Move to a known training zone first"
-                autoNote.TextColor3=C.dim
-            elseif not following then
-                autoNote.Text="Final training zone reached"
-            else
-                local z=byId(following.id)
-                if failedId==following.id then
-                    autoNote.Text="Transition not confirmed; toggle Auto to retry"
-                    autoNote.TextColor3=C.accent
-                elseif number==nil then
-                    autoNote.Text="Waiting for a readable stat"
-                elseif number>=following.training then
-                    pending={id=following.id,started=now}
-                    say("Milestone reached: "..z.name)
-                    local ok,moved=pcall(teleport,z)
-                    if not ok or not moved then
-                        pending=nil; failedId=following.id
-                        say("Auto transition failed: "..z.name.."; toggle Auto to retry")
-                        autoNote.Text="Transition failed; toggle Auto to retry"
-                        autoNote.TextColor3=C.accent
-                    else
-                        autoNote.Text="Verifying arrival: "..z.name
-                    end
-                else
-                    autoNote.Text="Waiting: "..z.name.." | Required: "..api.format(following.training)
-                end
-            end
-        end
-        currentStat.Text=statName()..": "..(v and v.display or none)
         showMilestone(eligible,nextLabel,number,"training")
-        local best,upcoming=milestone(key,number,"training")
-        local displayTarget=active and following or (not active and upcoming or nil)
-        if active then
-            nextLabel.Text=following and ("Next zone: "..zoneText(following.id)) or "Final training zone"
-        end
-        local weights=key=="FSTxt" and trainingDisplay.fsWeightProgress(number)
-        if weights then
-            nextLabel.Text=weights.nxt and ("Next: "..trainingDisplay.milestoneLabel(weights.nxt,api.format)) or "All configured dumbbell stat thresholds reached"
-            renderProgress(number,weights.nxt,weights.nxt==nil)
-        else
-            renderProgress(number,displayTarget,best~=nil and upcoming==nil)
-        end
-        returnPanel.Visible=key=="BTTxt"
-        if returnPanel.Visible then showMilestone(returnEligible,returnNext,number,"single") end
+        renderProgress(number,upcoming,best~=nil and upcoming==nil)
+        returnPanel.Visible=false
         for k,b in pairs(controls) do b.TextColor3=k==mode and C.accent or C.text end
+        local function note(message,good) autoNote.Text=message; autoNote.TextColor3=good and C.green or C.dim end
+        if not monitorEnabled then note("Auto Teleport: OFF"); return end
+        if ch~=managedCharacter then
+            managedCharacter=ch; pending=nil; failedId=nil; activeZoneId=nil; managedLastMove=-math.huge
+        end
+        if not ch or not root then pending=nil; failedId=nil; note("Waiting for respawn"); return end
+        if returnEnabled then pending=nil; failedId=nil; note("PP travel paused: Return on Death active"); return end
+        if not api.finite(number) then pending=nil; note("Waiting for readable PP"); return end
+        if not best then pending=nil; note("No eligible PP zone yet"); return end
+        if pending then
+            if detected==pending.id then
+                activeZoneId=pending.id; pending=nil; failedId=nil
+                say("PP arrival confirmed: "..zoneText(activeZoneId))
+            elseif pending.id~=best.id then
+                pending=nil; failedId=nil
+            elseif now-pending.started>=4 then
+                failedId=pending.id; pending=nil
+                note("PP arrival not confirmed; toggle Auto Train to retry"); return
+            else note("Verifying arrival: "..zoneText(pending.id)); return end
+        end
+        if detected==best.id then
+            activeZoneId=best.id; failedId=nil
+            note("PP zone ready | "..(upcoming and ("Next: "..zoneText(upcoming.id)) or "Final zone")..(npcFarmActive and " | NPC Stack ON" or ""),true)
+            return
+        end
+        if failedId==best.id then note("PP arrival not confirmed; toggle Auto Train to retry"); return end
+        if now-managedLastMove<.75 then note("Waiting for PP zone transition"); return end
+        local z=byId(best.id)
+        if not z then note("PP zone missing"); return end
+        managedLastMove=now; pending={id=best.id,started=now}
+        local ok,moved=pcall(teleport,z)
+        if not ok or not moved then
+            pending=nil; failedId=best.id; note("PP move failed; toggle Auto Train to retry")
+        else note("Moving to "..zoneText(best.id),true) end
     end
     for i,c in ipairs({{"FS","FSTxt"},{"PP","PPTxt"},{"BT","BTTxt"},{"BT+FS","BTTxt"}}) do
         local m,k=c[1],c[2]
         controls[m]=button(choiceRow,m,function() mode=m; key=k; resetMonitor(); syncMode(); renderAuto() end,{Size=choiceSize,LayoutOrder=i})
     end
+    text(trainingPanel,"NPC Stack can run with Auto Train. BT/PP own zone travel; FS does not teleport.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     -- NPC Stack: selection by Humanoid.DisplayName; manual spawn teleports are separate.
     do
         local names={"Bully","Gangster","Crusher","Scarface","The Bolt","Primal","Rogue","Slayer","Champion","Overlord"}
@@ -2231,6 +2196,11 @@ local function buildProgress()
                     while alive and npcCycleActive and revision==token do
                         local ok,err=pcall(function()
                             if returnEnabled then stopCycle("Stopped: Return on Death active"); return end
+                            if monitorEnabled and (isBTMode() or mode=="PP") then
+                                status.Text="Paused: Training owns zone travel"; status.TextColor3=C.dim
+                                nextNote.Text="Resumes when BT/PP travel stops"
+                                return
+                            end
                             local list=route()
                             if #list==0 then stopCycle("Stopped: no zones selected"); return end
                             local tier=nextTier(list,last)
@@ -2264,7 +2234,7 @@ local function buildProgress()
                 if on then startCycle() else stopCycle() end
             end)
             button(controls,"Detach NPC Zone Cycle",function() if browser then browser.detach("NPC Zone Cycle") end end,{LayoutOrder=5})
-            text(controls,"Route order: ascending tier, then repeat. Auto Train pauses while cycling.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34),LayoutOrder=6})
+            text(controls,"BT/PP zone travel takes priority; cycle resumes afterwards. FS and NPC Stack remain independent.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34),LayoutOrder=6})
             refreshRoute()
         end
         local manual=page("NPC Spawns","Teleport to NPC locations for manual farming.")
