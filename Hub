@@ -1,4 +1,4 @@
--- Nacho Hub V2.23 Concurrent Training and NPC Farm. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.24 Training Watchdog. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.23",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.24",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1500,7 +1500,69 @@ local function buildProgress()
     local comboFS=text(trainingPanel,"FS: --",12,{TextColor3=C.dim})
     local comboNote=text(trainingPanel,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local function isBTMode() return mode=="BT" or mode=="BT+FS" end
-    -- Submit weight requests once per stage, and wait for the game response.
+    local watch={nextCheck=0,retries={},gain={},character=nil}
+    watch.status=text(trainingPanel,"Watchdog: OFF",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,52)})
+    watch.gainLabel=text(trainingPanel,"Stat gain: —",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
+    function watch.reset(ch)
+        watch.character=ch; watch.nextCheck=0; watch.retries={}; watch.gain={}
+        watch.status.Text="Watchdog: "..(monitorEnabled and "Waiting for check" or "OFF")
+        watch.gainLabel.Text="Stat gain: —"
+    end
+    -- At most two recovery attempts per continuously unresolved issue. A successful
+    -- check or a different target resets its budget; no unbounded request retries.
+    function watch.retry(key,target,failed,now)
+        if failed==nil then watch.retries[key]=nil; return false end
+        if not failed then return false end
+        local r=watch.retries[key]
+        if not r or r.target~=target then
+            watch.retries[key]={target=target,count=0,at=now}; return false
+        end
+        if r.count>=2 or now-r.at<10 then return false end
+        r.count=r.count+1; r.at=now
+        say("Training watchdog: "..key.." recovery "..r.count.."/2")
+        return true
+    end
+    function watch.zone(root,id,detected)
+        if not root or not id then return detected,"unknown" end
+        local inside,method
+        if trainingDisplay.zoneProbe then inside=trainingDisplay.zoneProbe(id,root.Position) end
+        if inside~=nil then method="zone bounds"
+        else
+            local z=byId(id)
+            if not z then return detected,"unknown" end
+            inside=(root.Position-Vector3.new(z.x,z.y,z.z)).Magnitude<=(id:sub(1,1)=="b" and 12 or 25)
+            method="coordinate estimate"
+        end
+        if inside then return id,method end
+        if detected==id then return nil,method end
+        return detected,method
+    end
+    function watch.tool(ch,name)
+        local t=ch and ch:FindFirstChild(name)
+        return t~=nil and t:IsA("Tool")
+    end
+    function watch.sample(readings,now)
+        local keys=mode=="BT+FS" and {"BTTxt","FSTxt"} or {key}
+        local labels={}
+        for _,k in ipairs(keys) do
+            local v=readings[k]; local g=watch.gain[k]
+            local n=v and v.number
+            local source=v and (v.source or "GUI") or "missing"
+            local name=({BTTxt="BT",FSTxt="FS",PPTxt="PP"})[k] or k
+            if type(n)~="number" or not api.finite(n) then
+                watch.gain[k]=nil; labels[#labels+1]=name..": unavailable"
+            else
+                if not g or g.source~=source or n<g.value then
+                    g={value=n,at=now,source=source,last=nil}; watch.gain[k]=g
+                elseif now-g.at>=30 then
+                    g.last=n-g.value; g.value=n; g.at=now
+                end
+                labels[#labels+1]=name..": "..(g.last==nil and "sampling (30s)" or g.last>0 and ("+"..api.format(g.last).." / 30s") or "no visible gain / 30s")
+            end
+        end
+        watch.gainLabel.Text=table.concat(labels," | ")
+    end
+    -- Submit weight requests and wait for the game response; bounded recovery below.
     local equip={character=nil, confirmed=nil, pending=nil, failed=nil, plannedTier=nil}
     local fsEquip={character=nil,requested=nil,ack=false,started=nil,failed=nil}
     local toolBatch={character=nil,attempted={},readyAt={},lastRequest=-math.huge}
@@ -1521,8 +1583,8 @@ local function buildProgress()
         return ok
     end
     -- Prepare normal tools once per character/session. In combined mode both
-    -- tools are placed in the character in the same pass; no repeated forced
-    -- re-equipping if the game removes one, and no tool deletion.
+    -- tools are placed in the character in the same pass. Watchdog permits only
+    -- bounded retries on unresolved failures; no tool deletion.
     local function prepareTools(ch,wantBT,wantFS,now)
         if toolBatch.character~=ch then resetTools(ch) end
         local backpack=player:FindFirstChildOfClass("Backpack")
@@ -1558,7 +1620,7 @@ local function buildProgress()
         local tool=ch:FindFirstChild(name)
         if not tool or not tool:IsA("Tool") then
             toolBatch.readyAt[name]=nil
-            return false,toolBatch.attempted[name] and (name.." not equipped; toggle Auto Train to retry") or ("Waiting for "..name)
+            return false,toolBatch.attempted[name] and (name.." not equipped; watchdog checks retries") or ("Waiting for "..name)
         end
         -- Start the settling interval only after the Tool is actually in Character.
         if not toolBatch.readyAt[name] then toolBatch.readyAt[name]=now end
@@ -1638,7 +1700,7 @@ local function buildProgress()
                 if now-equip.pending.started<5 then return false,"Waiting for Chains removal" end
                 equip.pending=nil; equip.failed=0
             end
-            if equip.failed==0 then return false,"Chains removal not confirmed; toggle Auto Train to retry" end
+            if equip.failed==0 then return false,"Chains removal not confirmed; watchdog checks retries" end
             if now-toolBatch.lastRequest<.3 then return false,"Waiting to request Chains removal" end
             equip.pending={tier=0,expected=0,started=now}; equip.failed=nil
             local ok=requestStage("BTWeight_Request",0,now)
@@ -1664,7 +1726,7 @@ local function buildProgress()
         end
         if equip.failed==tier then
             local panel=weightMenu("BTWeight")
-            return false,"Chains "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; toggle Auto Train to retry"
+            return false,"Chains "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; watchdog checks retries"
         end
         if type(expected)~="number" or expected<=0 then return false,"Waiting for Chains configuration" end
         local ready,message=toolReady(ch,"BTWeight",now)
@@ -1674,7 +1736,7 @@ local function buildProgress()
         local ok=requestStage("BTWeight_Request",tier,now)
         if not ok then
             equip.pending=nil; equip.failed=tier
-            return false,"Chains request failed; toggle Auto Train to retry"
+            return false,"Chains request failed; watchdog checks retries"
         end
         return false,"Requested Chains "..tier
     end
@@ -1696,7 +1758,7 @@ local function buildProgress()
         end
         if fsEquip.failed==tier then
             local panel=weightMenu("Fist Training2")
-            return false,"Dumbbell "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; toggle Auto Train to retry"
+            return false,"Dumbbell "..tier.." not confirmed"..(panel and panel.Visible and " (menu open)" or "").."; watchdog checks retries"
         end
         if tier>0 then
             local ready,message=toolReady(ch,"Fist Training2",now)
@@ -1707,6 +1769,60 @@ local function buildProgress()
         local ok=requestStage("FistWeight_Request",tier,now)
         if not ok then fsEquip.started=nil; fsEquip.failed=tier end
         return false,"Requested dumbbell "..tier
+    end
+    function watch.check(ch,root,readings,now,target,detected,method,btTier,fsTier,expected)
+        if watch.character~=ch then watch.reset(ch) end
+        if not monitorEnabled then return end
+        if now<watch.nextCheck then return end
+        watch.nextCheck=now+2
+        if not ch or not root then watch.status.Text="Watchdog: waiting for respawn"; watch.status.TextColor3=C.dim; return end
+        local parts={}; local good=true
+        if mode~="FS" then
+            local zoneOK=target~=nil and detected==target
+            parts[#parts+1]=target and ("Zone "..target:sub(2)..": "..(zoneOK and "OK" or "outside").." ("..(method or "unknown")..")") or "Zone: no eligible target"
+            good=good and zoneOK
+            if zoneOK then watch.retries.zone=nil
+            elseif not returnEnabled and target and watch.retry("zone",target,failedId==target,now) then failedId=nil end
+        end
+        if isBTMode() then
+            local has=watch.tool(ch,"BTWeight")
+            local model=ch:FindFirstChild("SPTS_BT_Weight")~=nil
+            local matches=btTier and btTier>0 and chainThresholdMatches(expected)
+            local ready=btTier==0 and not model or btTier and btTier>0 and has and model and (equip.confirmed==btTier or matches)
+            local blocked=btTier~=nil and ((btTier>0 and not has and toolBatch.attempted.BTWeight) or equip.failed==btTier)
+            parts[#parts+1]="Chains "..tostring(btTier or "?")..": "..(ready and "OK" or btTier and btTier>0 and not has and "Tool missing" or "unconfirmed")
+            good=good and not not ready
+            if ready then watch.retries.Chains=nil
+            elseif btTier~=nil and watch.retry("Chains",btTier,not not blocked,now) then
+                toolBatch.attempted.BTWeight=nil; toolBatch.readyAt.BTWeight=nil
+                equip.confirmed=nil; equip.pending=nil; equip.failed=nil
+            end
+        end
+        if mode=="FS" or mode=="BT+FS" then
+            local has=watch.tool(ch,"Fist Training2")
+            local model=ch:FindFirstChild("SPTS_Dumbell_Weight")~=nil
+            local ready=fsTier==0 and not model or fsTier and fsTier>0 and has and model and fsEquip.ack and fsEquip.requested==fsTier
+            local blocked=fsTier~=nil and ((fsTier>0 and not has and toolBatch.attempted["Fist Training2"]) or fsEquip.failed==fsTier)
+            parts[#parts+1]="Dumbbell "..tostring(fsTier or "?")..": "..(ready and (fsTier==0 and "none" or "equipped; tier unverified") or fsTier and fsTier>0 and not has and "Tool missing" or "unconfirmed")
+            good=good and not not ready
+            if ready then watch.retries.Dumbbell=nil
+            elseif fsTier~=nil and watch.retry("Dumbbell",fsTier,not not blocked,now) then
+                toolBatch.attempted["Fist Training2"]=nil; toolBatch.readyAt["Fist Training2"]=nil; resetFS(ch)
+            end
+        end
+        if mode=="PP" then
+            local has=watch.tool(ch,"Meditate")
+            parts[#parts+1]="Meditate: "..(has and "equipped" or "not equipped (manual)")
+            good=good and has
+        end
+        local retryNotes={}
+        for _,k in ipairs({"Chains","Dumbbell","zone"}) do
+            local r=watch.retries[k]
+            if r and r.count>0 then retryNotes[#retryNotes+1]=k.." "..r.count.."/2" end
+        end
+        watch.status.Text="Watchdog (2s): "..table.concat(parts," | ")..(#retryNotes>0 and ("\nRecovery: "..table.concat(retryNotes," | ")) or "")
+        watch.status.TextColor3=good and C.green or C.dim
+        watch.sample(readings,now)
     end
     local function btZoneLabel(id)
         local n=id and id:match("^b(%d+)$")
@@ -1739,7 +1855,7 @@ local function buildProgress()
     local function resetMonitor()
         activeZoneId=detectZone(); pending=nil; failedId=nil
         combinedReady=false; combinedError=nil; managedCharacter=nil; managedLastMove=-math.huge
-        resetEquip(nil); resetFS(nil); resetTools(nil)
+        resetEquip(nil); resetFS(nil); resetTools(nil); watch.reset(nil)
     end
     local function syncMode()
         trainingDisplay.autoMode=monitorEnabled and mode or nil
@@ -1780,6 +1896,8 @@ local function buildProgress()
         local detected=btNearby(root)
         local now=time()
         combinedReady=false
+        local zoneMethod
+        detected,zoneMethod=watch.zone(root,best and best.id,detected)
         currentStat.Text="BT: "..(bt and bt.display or none)
         comboFS.Text="FS: "..(fs and fs.display or none)
         comboFS.Visible=mode=="BT+FS"
@@ -1829,6 +1947,7 @@ local function buildProgress()
             resetEquip(ch); resetFS(ch); resetTools(ch)
         end
         if returnEnabled then pending=nil; failedId=nil end
+        watch.check(ch,root,readings,now,best and best.id,detected,zoneMethod,chosen and tier or (plan and plan.choice==0 and 0 or nil),fsTier,chosen and chosen.expected)
         if not root or not ch then pending=nil; note("Waiting for respawn"); return end
         if equip.character~=ch then resetEquip(ch) end
         if plan and plan.choice~=nil and plan.choice>0 and not chosen then
@@ -1856,9 +1975,11 @@ local function buildProgress()
         if pending then
             if detected==pending.id then
                 pending=nil; failedId=nil
+            elseif pending.id~=best.id then
+                pending=nil; failedId=nil
             elseif now-pending.started>=4 then
                 failedId=pending.id; pending=nil
-                note("Arrival not confirmed; toggle Auto Train to retry"); return
+                note("Arrival not confirmed; watchdog checks retries"); return
             else note("Verifying arrival: "..btZoneLabel(pending.id)); return end
         end
         -- Evaluate both equipment states independently. An unavailable or rejected
@@ -1877,13 +1998,13 @@ local function buildProgress()
             note("Weights managed | Zone travel paused: Return on Death",true); return
         end
         if detected~=best.id then
-            if failedId==best.id then note("Arrival not confirmed; toggle Auto Train to retry"); return end
+            if failedId==best.id then note("Arrival not confirmed; watchdog checks retries"); return end
             if now-managedLastMove<.25 then note("Waiting for zone transition"); return end
             local z=byId(best.id)
             if not z then note("Zone missing"); return end
             managedLastMove=now; pending={id=best.id,started=now}
             local ok,moved=pcall(teleport,z)
-            if not ok or not moved then pending=nil; failedId=best.id; note("Move failed; toggle Auto Train to retry")
+            if not ok or not moved then pending=nil; failedId=best.id; note("Move failed; watchdog checks retries")
             else note("Moving to "..btZoneLabel(best.id)) end
             return
         end
@@ -1915,6 +2036,7 @@ local function buildProgress()
         if not monitorEnabled then note("Auto Train: OFF"); return end
         local ch=player.Character; local root=rootOf(player); local now=time()
         if ch~=managedCharacter then managedCharacter=ch; resetEquip(ch); resetFS(ch); resetTools(ch) end
+        watch.check(ch,root,readings,now,nil,nil,nil,nil,tier,nil)
         if not ch or not root then note("Waiting for respawn"); return end
         if tier==nil then note("Waiting for eligible FS weight / configuration"); return end
         prepareTools(ch,false,tier>0,now)
@@ -1947,6 +2069,8 @@ local function buildProgress()
         local detected=detectZone()
         local now=time()
         local best,upcoming=milestone("PPTxt",number,"training")
+        local zoneMethod
+        detected,zoneMethod=watch.zone(root,best and best.id,detected)
         currentStat.Text="PP: "..(v and v.display or none)
         currentZone.Text="Current zone: "..zoneText(detected)
         showMilestone(eligible,nextLabel,number,"training")
@@ -1958,6 +2082,7 @@ local function buildProgress()
         if ch~=managedCharacter then
             managedCharacter=ch; pending=nil; failedId=nil; activeZoneId=nil; managedLastMove=-math.huge
         end
+        watch.check(ch,root,readings,now,best and best.id,detected,zoneMethod,nil,nil,nil)
         if not ch or not root then pending=nil; failedId=nil; note("Waiting for respawn"); return end
         if returnEnabled then pending=nil; failedId=nil; note("PP travel paused: Return on Death active"); return end
         if not api.finite(number) then pending=nil; note("Waiting for readable PP"); return end
@@ -1970,7 +2095,7 @@ local function buildProgress()
                 pending=nil; failedId=nil
             elseif now-pending.started>=4 then
                 failedId=pending.id; pending=nil
-                note("PP arrival not confirmed; toggle Auto Train to retry"); return
+                note("PP arrival not confirmed; watchdog checks retries"); return
             else note("Verifying arrival: "..zoneText(pending.id)); return end
         end
         if detected==best.id then
@@ -1978,14 +2103,14 @@ local function buildProgress()
             note("PP zone ready | "..(upcoming and ("Next: "..zoneText(upcoming.id)) or "Final zone")..(npcFarmActive and " | NPC Stack ON" or ""),true)
             return
         end
-        if failedId==best.id then note("PP arrival not confirmed; toggle Auto Train to retry"); return end
+        if failedId==best.id then note("PP arrival not confirmed; watchdog checks retries"); return end
         if now-managedLastMove<.75 then note("Waiting for PP zone transition"); return end
         local z=byId(best.id)
         if not z then note("PP zone missing"); return end
         managedLastMove=now; pending={id=best.id,started=now}
         local ok,moved=pcall(teleport,z)
         if not ok or not moved then
-            pending=nil; failedId=best.id; note("PP move failed; toggle Auto Train to retry")
+            pending=nil; failedId=best.id; note("PP move failed; watchdog checks retries")
         else note("Moving to "..zoneText(best.id),true) end
     end
     for i,c in ipairs({{"FS","FSTxt"},{"PP","PPTxt"},{"BT","BTTxt"},{"BT+FS","BTTxt"}}) do
@@ -2978,6 +3103,22 @@ local function currentPlan(d)
     return attachPlanReadings(plan,d,readings)
 end
 trainingDisplay.getBTPlan=function() return currentPlan(getData()) end
+-- A streamed training part is useful only when its bounds agree with the saved
+-- zone anchor. Otherwise the watchdog labels its check as a coordinate estimate.
+trainingDisplay.zoneProbe=function(id,position)
+    local prefix,i=id:match("^([bp])(%d+)$")
+    if not prefix or not dataModule then return nil end
+    local list=getTable(dataModule[prefix=="b" and "BT_Training" or "PP_Training"])
+    local entry=list[tonumber(i)]; local part=getTable(entry and entry.Req).BeInPart
+    if typeof(part)~="Instance" or not part:IsA("BasePart") or not part:IsDescendantOf(workspace) then return nil end
+    local z=byId(id); if not z then return nil end
+    local function inside(p)
+        local q=part.CFrame:PointToObjectSpace(p); local h=part.Size*.5
+        return math.abs(q.X)<=h.X+4 and math.abs(q.Y)<=h.Y+4 and math.abs(q.Z)<=h.Z+4
+    end
+    if not inside(Vector3.new(z.x,z.y,z.z)) then return nil end
+    return inside(position)
+end
 local function renderWeightPlan(d)
     local plan=currentPlan(d)
     local b,f=plan.bt,plan.fs
