@@ -1,4 +1,4 @@
--- Nacho Hub V2.24 Training Watchdog. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.26 Session Logs & Local Chat. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.24",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.26",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -2615,6 +2615,106 @@ do
         if activePage=="Console" then switch(previousPage) else previousPage=activePage or "Farm & Teleports"; switch("Console") end
     end)
 end
+-- V2.26: read-only session logs and optional local chat. No gameplay or remote changes.
+do
+    local logs=page("Session Logs","Local session history. Killer attribution depends on game-provided data.")
+    local settings=section(logs,"Logging controls")
+    local joinEnabled,deathEnabled,chatEnabled=false,false,false
+    local chatWarning=false
+    local function showInChat(line)
+        if not chatEnabled then return end
+        -- DisplaySystemMessage is local to this client. Never send a public chat message.
+        local ok=pcall(function()
+            local chat=game:GetService("TextChatService")
+            local channels=chat:FindFirstChild("TextChannels")
+            local channel=channels and (channels:FindFirstChild("RBXSystem") or channels:FindFirstChild("RBXGeneral"))
+            if not channel or not channel:IsA("TextChannel") then error("No default text channel") end
+            local escaped=line:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
+            channel:DisplaySystemMessage(escaped)
+        end)
+        if not ok then
+            ok=pcall(function()
+                game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage",{Text=line})
+            end)
+        end
+        if ok then
+            chatWarning=false
+        elseif not chatWarning then
+            chatWarning=true
+            say("Session Logs: local chat unavailable; hub history still active")
+        end
+    end
+    local entries={}
+    local limit=200
+    local counts={joined=0,left=0,deaths=0}
+    local summary=text(settings,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+    local history=section(logs,"Event history (newest first)")
+    local output=text(history,"No events recorded",12,{Name="SessionLogOutput",Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
+    local function redraw()
+        summary.Text=string.format("Joined: %d | Left: %d | Deaths: %d\nStored: %d / %d",counts.joined,counts.left,counts.deaths,#entries,limit)
+        output.Text=#entries>0 and table.concat(entries,"\n") or "No events recorded"
+    end
+    local function addEntry(kind,message)
+        counts[kind]=counts[kind]+1
+        local line="["..os.date("%H:%M:%S").."] "..message
+        table.insert(entries,1,line)
+        if #entries>limit then table.remove(entries) end
+        redraw()
+        showInChat("[Nacho] "..line)
+    end
+    local function playerName(p)
+        return p.DisplayName==p.Name and "@"..p.Name or p.DisplayName.." (@"..p.Name..")"
+    end
+    toggle(settings,"Join / Leave Logs",false,function(v) joinEnabled=v end)
+    toggle(settings,"Death Logs",false,function(v) deathEnabled=v end)
+    toggle(settings,"Show logs in game chat",false,function(v)
+        chatEnabled=v; chatWarning=false
+    end)
+    text(settings,"Chat output is local only. Enable the event types above; only new events are mirrored.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
+    button(settings,"Clear session logs",function()
+        table.clear(entries); counts.joined=0; counts.left=0; counts.deaths=0; redraw()
+    end)
+    text(settings,"Logs stay in this hub session. A creator tag is an attribution hint, not proof of the killer.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,40)})
+    connect(Players.PlayerAdded,function(p)
+        if joinEnabled and p~=player then addEntry("joined","[JOIN] "..playerName(p)) end
+    end)
+    connect(Players.PlayerRemoving,function(p)
+        if joinEnabled and p~=player then addEntry("left","[LEAVE] "..playerName(p)) end
+    end)
+    local function attribution(hum)
+        local tag=hum:FindFirstChild("creator") or hum:FindFirstChild("Creator")
+        if tag and tag:IsA("ObjectValue") then
+            local value=tag.Value
+            if value and value:IsA("Player") then
+                return playerName(value).." (creator tag; unverified)"
+            end
+        end
+        return "Unknown (no player creator tag)"
+    end
+    local deathWatcher,revision=nil,0
+    local function bindCharacter(ch)
+        revision=revision+1; local token=revision
+        if deathWatcher then deathWatcher:Disconnect(); deathWatcher=nil end
+        lifecycle.spawn(function()
+            local hum=ch:FindFirstChildOfClass("Humanoid") or ch:WaitForChild("Humanoid",10)
+            if not lifecycle.active or token~=revision or player.Character~=ch or not hum or not hum:IsA("Humanoid") then return end
+            local recorded=false
+            deathWatcher=hum.Died:Connect(function()
+                if not lifecycle.active or token~=revision or recorded then return end
+                recorded=true
+                if deathEnabled then addEntry("deaths","[DEATH] Killer: "..attribution(hum)) end
+            end)
+        end)
+    end
+    connect(player.CharacterAdded,bindCharacter)
+    if player.Character then bindCharacter(player.Character) end
+    lifecycle.onStop(function()
+        revision=revision+1
+        if deathWatcher then deathWatcher:Disconnect(); deathWatcher=nil end
+    end)
+    redraw()
+end
+
 local credit=page("Credit","Original script credits")
 section(credit,"Owners")
 -- Combat controls for the authorized test environment. Uses the supplied ability protocol.
@@ -3230,7 +3330,7 @@ local sections={
     {"NPC", "NPC center", {{"NPC Farm","NPC Stack"},{"NPC Zone Cycle","Zone cycle"},{"NPC Spawns","NPC locations"},{"Combat","Combat / PP AutoKill"}}},
     {"Statistics", "Statistics & analytics", {{"Stats","Manual fixation / gains"},{"Economy","Economy & upgrades"},{"Rank History","Ranking history"}}},
     {"Profile Stats", "Profile sections", {{"Equipment","Equipment & bonuses"},{"Collections","Collections"},{"Leaderboards","Global rankings"},{"Rank History","Ranking history"}}},
-    {"Settings", "Tools & configuration", {{"Misc","Utilities"},{"Configuration","Location configuration"},{"Console","Diagnostics"},{"Credit","About"},{"ESP","Visual overlay settings"}}}
+    {"Settings", "Tools & configuration", {{"Misc","Utilities"},{"Configuration","Location configuration"},{"Console","Diagnostics"},{"Session Logs","Join / Leave & Death logs"},{"Credit","About"},{"ESP","Visual overlay settings"}}}
 }
 local searchEntries={{"Home","Home"},{"Leaderboards","Leaderboards / player search"},{"Training","Training"},{"NPC","NPC"},{"Statistics","Statistics"},{"Profile Stats","Profile"},{"Settings","Settings"},{"Players","Player List"},{"Mini Monitor","Mini monitor"}}
 local cfg={sample=5,board=15,retention=24,persist=false,bar=true,homeRanks=true,homeProgress=true,favorites={"Training","Leaderboards","Statistics"}}
