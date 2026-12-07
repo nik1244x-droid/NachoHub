@@ -1,4 +1,4 @@
--- Nacho Hub V2.28 Shared KOS & Layout. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.29 Compact Players & KOS Status. Native Roblox GUI; no external UI library.
 -- Shared configuration: edit the UserIds below in the published Lua source.
 -- Everyone loading this revision uses the same list. No automatic targeting.
 local SHARED_KOS_IDS = {
@@ -190,7 +190,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.28",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.29",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1027,7 +1027,7 @@ local chosenId,expandedId
 local playerUI={}
 local search=field(playersSec,"Find a player…","")
 local playerCount=text(playersSec,"Players: —",11,{TextColor3=C.dim,Size=UDim2.new(1,0,0,16)})
-local playerList=create("ScrollingFrame",playersSec,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,0,0,310),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y}); corner(playerList); pad(playerList,3); layout(playerList,3)
+local playerList=create("ScrollingFrame",playersSec,{BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,0,0,310),CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.Y,ScrollBarThickness=4,ScrollingDirection=Enum.ScrollingDirection.Y}); corner(playerList); pad(playerList,2); layout(playerList,2)
 -- Persistent inline action strip; only its position in the list changes.
 local movement=create("Frame",playersSec,{Name="InlinePlayerActions",BackgroundColor3=C.side,BorderSizePixel=0,Size=UDim2.new(1,-5,0,44),Visible=false})
 corner(movement,6); pad(movement,5)
@@ -1054,7 +1054,7 @@ local function redrawPlayers()
     for _,p in ipairs(list) do if p.Name:lower():find(q,1,true) or p.DisplayName:lower():find(q,1,true) then
         order=order+2
         local target=p; local self=p==player
-        local r=create("Frame",playerList,{Size=UDim2.new(1,-5,0,76),LayoutOrder=order,BackgroundColor3=p.UserId==chosenId and C.border or C.card,BorderSizePixel=0}); corner(r,6)
+        local r=create("Frame",playerList,{Size=UDim2.new(1,-5,0,49),LayoutOrder=order,BackgroundColor3=p.UserId==chosenId and C.border or C.card,BorderSizePixel=0}); corner(r,6)
         local profile=button(r,"",function()
             if self then return end
             local wasOpen=expandedId==target.UserId
@@ -1062,13 +1062,13 @@ local function redrawPlayers()
             expandedId=not wasOpen and target.UserId or nil
             redrawPlayers()
         end,{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0)})
-        local avatar=create("ImageLabel",profile,{BackgroundTransparency=1,Position=UDim2.fromOffset(6,8),Size=UDim2.fromOffset(36,36),Image="rbxthumb://type=AvatarHeadShot&id="..p.UserId.."&w=150&h=150"}); corner(avatar,18)
-        text(profile,p.DisplayName..(self and "  [YOU]" or ""),13,{Position=UDim2.fromOffset(49,5),Size=UDim2.new(1,self and -55 or -287,0,20),TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamMedium})
-        local sub=text(profile,"@"..p.Name.."   |   Stats unknown",11,{Position=UDim2.fromOffset(49,self and 27 or 34),Size=UDim2.new(1,-55,0,36),TextColor3=C.dim,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top})
+        local avatar=create("ImageLabel",profile,{BackgroundTransparency=1,Position=UDim2.fromOffset(6,7),Size=UDim2.fromOffset(32,32),Image="rbxthumb://type=AvatarHeadShot&id="..p.UserId.."&w=150&h=150"}); corner(avatar,16)
+        text(profile,p.DisplayName..(self and "  [YOU]" or ""),13,{Position=UDim2.fromOffset(45,3),Size=UDim2.new(1,self and -51 or -283,0,20),TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamMedium})
+        local sub=text(profile,"@"..p.Name.."   |   Stats unknown",11,{Position=UDim2.fromOffset(45,28),Size=UDim2.new(1,-51,0,17),TextColor3=C.dim,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top})
         if not self then
-            button(r,"Teleport",function() choosePlayer(target); if not tpPlayer() then say("Target unavailable") end; redrawPlayers() end,{Position=UDim2.new(1,-232,0,5),Size=UDim2.fromOffset(72,25),ZIndex=2,TextSize=11})
-            local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,5),Size=UDim2.fromOffset(76,25),ZIndex=2,TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
-            button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,5),Size=UDim2.fromOffset(70,25),ZIndex=2,TextSize=11})
+            button(r,"Teleport",function() choosePlayer(target); if not tpPlayer() then say("Target unavailable") end; redrawPlayers() end,{Position=UDim2.new(1,-232,0,3),Size=UDim2.fromOffset(72,23),ZIndex=2,TextSize=11})
+            local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,3),Size=UDim2.fromOffset(76,23),ZIndex=2,TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
+            button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,3),Size=UDim2.fromOffset(70,23),ZIndex=2,TextSize=11})
         end
         playerUI.rows[p]={sub=sub,frame=r}
         if not self and expandedId==p.UserId then
@@ -1105,7 +1105,17 @@ lifecycle.spawn(function()
                         if rank then any=true; parts[#parts+1]=k..": "..statAPI.format(data.values[k]).." (#"..rank..")"
                         else parts[#parts+1]=k..": —" end
                     end
-                    entry.sub.Text=location.."   |   "..(any and table.concat(parts,"   ") or "Stats unknown")
+                    local line=location.."   |   "..(any and table.concat(parts,"   ") or "Stats unknown")
+                    local width=math.floor(entry.sub.AbsoluteSize.X)
+                    if entry.sub.Text~=line or entry.layoutWidth~=width then
+                        entry.sub.Text=line; entry.layoutWidth=width
+                        if width>0 then
+                            local bounds=TextService:GetTextSize(line,entry.sub.TextSize,entry.sub.Font,Vector2.new(width,1000))
+                            local height=math.max(17,math.ceil(bounds.Y)+2)
+                            entry.sub.Size=UDim2.new(1,-51,0,height)
+                            entry.frame.Size=UDim2.new(1,-5,0,math.max(49,28+height+3))
+                        end
+                    end
                 end
             end
         end
@@ -2807,6 +2817,7 @@ do
     local sec=section(p,"Watchlist")
     local path="NachoHub_SharedWatchlistPrefs_"..tostring(player.UserId)..".json"
     local entries,showCount={},true
+    local presence={} -- only explicit presence returned by Roblox for the local player's friends
     text(sec,"Shared list • edit SHARED_KOS_IDS in the published script.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
     local info=text(sec,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
     local list=section(p,"Shared players")
@@ -2817,7 +2828,7 @@ do
     end
     for _,id in ipairs(SHARED_KOS_IDS) do
         local key=normalize(id)
-        if key then entries[key]="" end
+        if key then entries[key]={} end
     end
     local function load()
         local raw
@@ -2854,28 +2865,95 @@ do
         return n
     end
     watchListUI.title=function() local n=countOnline(); return "KOS List"..(showCount and n>0 and (" ("..n..")") or "") end
+    local function displayName(id,entry,pl)
+        local username=pl and pl.Name or entry.username
+        local display=pl and pl.DisplayName or entry.displayName
+        return (username or ("User #"..id)).." ("..(display or "Unknown")..")"
+    end
+    local function formatPresence(pl,online)
+        if pl then return "Online", "on server" end
+        if online==true then return "Online", "N/A" end
+        if online==false then return "Offline", "N/A" end
+        return "Unknown", "N/A"
+    end
     local function redraw()
         for _,obj in ipairs(list:GetChildren()) do if obj:GetAttribute("WatchRow") then obj:Destroy() end end
         local keys={}; for id in pairs(entries) do keys[#keys+1]=id end; table.sort(keys)
         for i,id in ipairs(keys) do
             local pl=Players:GetPlayerByUserId(tonumber(id))
             local r=create("Frame",list,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,32),LayoutOrder=i}); r:SetAttribute("WatchRow",true)
-            local name=pl and pl.Name or entries[id]
-            text(r,(pl and "[ONLINE] " or "[OFFLINE] ")..(name~="" and "@"..name.." · " or "")..id,12,{Size=UDim2.new(1,0,1,0),TextColor3=pl and C.green or C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+            local status,location=formatPresence(pl,presence[id])
+            text(r,displayName(id,entries[id],pl)..": "..status.." │ "..location,12,{Size=UDim2.new(1,0,1,0),TextColor3=pl and C.green or C.dim,TextWrapped=true})
         end
-        info.Text="Online: "..countOnline().." | Shared: "..#keys..(#keys==0 and " | No IDs configured" or "")
+        info.Text="On this server: "..countOnline().." | Shared: "..#keys..(#keys==0 and " | No IDs configured" or "")
         if navButtons["KOS List"] then navButtons["KOS List"].Text=(activePage=="KOS List" and "• " or "")..watchListUI.title() end
         if browser and browser.refreshWatchTitle then browser.refreshWatchTitle() end
     end
     toggle(sec,"Show online count in category",showCount,function(v) showCount=v; save(); redraw() end)
+    text(sec,"Roblox presence: friends only, when available. Unknown is not Offline.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
     connect(Players.PlayerAdded,function(pl)
         local id=tostring(pl.UserId)
-        if entries[id]~=nil then entries[id]=pl.Name; notify(pl,false) end
+        if entries[id]~=nil then entries[id].username=pl.Name; entries[id].displayName=pl.DisplayName; notify(pl,false) end
         redraw()
     end)
-    connect(Players.PlayerRemoving,function() lifecycle.delay(.2,redraw) end)
-    for _,pl in ipairs(Players:GetPlayers()) do if entries[tostring(pl.UserId)]~=nil then notify(pl,true) end end
+    connect(Players.PlayerRemoving,function(pl)
+        local id=tostring(pl.UserId)
+        if entries[id] then presence[id]=nil end
+        lifecycle.delay(.2,redraw)
+    end)
+    for _,pl in ipairs(Players:GetPlayers()) do
+        local entry=entries[tostring(pl.UserId)]
+        if entry then entry.username=pl.Name; entry.displayName=pl.DisplayName; notify(pl,true) end
+    end
     redraw()
+    -- Public profile names only. Do not fetch hidden presence or server locations.
+    lifecycle.spawn(function()
+        local ids={}
+        for id in pairs(entries) do ids[#ids+1]=tonumber(id) end
+        table.sort(ids)
+        if #ids==0 then return end
+        local nextNameRefresh=0
+        while alive and gui.Parent and lifecycle.active do
+            if time()>=nextNameRefresh then
+                for start=1,#ids,100 do
+                    if not lifecycle.active then return end
+                    local batch={}
+                    for i=start,math.min(start+99,#ids) do batch[#batch+1]=ids[i] end
+                    local ok,rows=pcall(function() return game:GetService("UserService"):GetUserInfosByUserIdsAsync(batch) end)
+                    if not lifecycle.active then return end
+                    if ok and type(rows)=="table" then
+                        for _,row in ipairs(rows) do
+                            local key=normalize(row.Id); local entry=key and entries[key]
+                            if entry then
+                                if type(row.Username)=="string" and row.Username~="" then entry.username=row.Username end
+                                if type(row.DisplayName)=="string" and row.DisplayName~="" then entry.displayName=row.DisplayName end
+                            end
+                        end
+                    end
+                    if start+99<#ids then task.wait(30) end
+                end
+                nextNameRefresh=time()+300
+            end
+            if not lifecycle.active then return end
+            local ok,rows=pcall(function() return player:GetFriendsOnlineAsync(200) end)
+            if not lifecycle.active then return end
+            local updated={}
+            if ok and type(rows)=="table" then
+                for _,row in pairs(rows) do
+                    if type(row)=="table" then
+                        local key=normalize(row.VisitorId)
+                        if key and entries[key] and type(row.IsOnline)=="boolean" then
+                            updated[key]=row.IsOnline
+                        end
+                    end
+                end
+            end
+            -- Missing/failed responses are unknown, not offline. No external presence services.
+            presence=updated
+            redraw()
+            task.wait(60)
+        end
+    end)
 end
 
 local credit=page("Credit","Original script credits")
