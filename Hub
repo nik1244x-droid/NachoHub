@@ -1,4 +1,4 @@
--- Nacho Hub V2.26 Session Logs & Local Chat. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.27 Session Logs & Local Chat. Native Roblox GUI; no external UI library.
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +180,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.26",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.27",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -330,14 +330,26 @@ local uptimeLabel=text(footer,"Up 00:00:00",10,{Name="HubUptime",Position=UDim2.
 local consoleButton=button(footer,"Console",nil,{Position=UDim2.new(1,-159,0,28),Size=UDim2.fromOffset(56,22),TextSize=10})
 local consoleLines,consoleOutput={},nil
 local lastConsoleMessage
-local function say(message)
+local logColors={joined="#58CE88",left="#F05D65",deaths="#000000"}
+local function richEscape(v)
+    return tostring(v):gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
+end
+local function colorLog(line,kind)
+    local escaped=richEscape(line)
+    local hex=logColors[kind]
+    if not hex then return escaped end
+    local painted='<font color="'..hex..'">'..escaped..'</font>'
+    if kind=="deaths" then return '<stroke color="#FFFFFF" thickness="1" transparency="0">'..painted..'</stroke>' end
+    return painted
+end
+local function say(message,kind)
     if not status.Parent then return end
     local message=tostring(message); status.Text=message
-    if message==lastConsoleMessage then return end
+    if not kind and message==lastConsoleMessage then return end
     lastConsoleMessage=message
     local n=math.max(0,math.floor(time()-hubStarted))
     local stamp=string.format("%02d:%02d:%02d",math.floor(n/3600),math.floor(n/60)%60,n%60)
-    table.insert(consoleLines,"["..stamp.."] "..message)
+    table.insert(consoleLines,colorLog("["..stamp.."] "..message,kind))
     if #consoleLines>150 then table.remove(consoleLines,1) end
     if consoleOutput and consoleOutput.Parent then consoleOutput.Text=table.concat(consoleLines,"\n") end
 end
@@ -584,19 +596,16 @@ local function parseStat(display)
 end
 -- KilledTxt is the known source. Never assign a total or unlabeled number to a category.
 local function readKill(display, category)
-    local lower=display:lower()
+    local lower=display:lower():gsub("<[^>]+>"," ")
     local aliases=({innocent={"innocents","innocent"},villain={"villains","villain"},heroes={"heroes","hero"}})[category] or {}
     for _,alias in ipairs(aliases) do
-        local token=lower:match("%f[%a]"..alias.."%f[%A]%s*:%s*([+-]?[%d,.]+%s*%a*)")
+        local prefix="%f[%a]"..alias.."%f[%A]"
+        local token=lower:match(prefix.."%s+killed%s*:%s*([%d,.]+)") or lower:match(prefix.."%s*:%s*([%d,.]+)")
         if token then
-            local n=parseStat(trim(token))
-            if n~=nil then return {display=trim(token),number=n} end
-            -- A following category name may have been consumed after an unsuffixed number.
-            local numberOnly=token:match("^([+-]?[%d,.]+)%s+%a+$")
-            if numberOnly then
-                n=parseStat(numberOnly)
-                if n~=nil then return {display=numberOnly,number=n} end
-            end
+            -- Commas may be thousands separators or delimiters between categories.
+            token=token:gsub("[,%.]+$","")
+            local n=parseStat(token)
+            if n~=nil then return {display=token,number=n} end
         end
     end
 end
@@ -611,6 +620,7 @@ local function readSnapshot()
         local source = info
         if stat.source == "ItemShop_Frame" then source = shop end
         local label = source and source:FindFirstChild(stat.killLabel and "KilledTxt" or stat.key, true)
+        if stat.killLabel and not label then label=screen and screen:FindFirstChild("KilledTxt",true) end
         if label and (label:IsA("TextLabel") or label:IsA("TextButton") or label:IsA("TextBox")) then
             local display = trim(label.RichText and label.Text:gsub("<[^>]+>", "") or label.Text)
             if stat.killLabel then
@@ -999,6 +1009,8 @@ button(training,"Split",function() local ch=player.Character; local torso=ch and
 local misc=page("Misc","General utilities and session controls.")
 if not loading(40,"Building player list…") then return end
 local playerHighlights={}
+local playerBoardIndex={}
+local watchListUI={}
 do
 local playersSec=section(page("Players","Server players, quick actions and selected profile."),"Players")
 local chosenId,expandedId
@@ -1032,7 +1044,7 @@ local function redrawPlayers()
     for _,p in ipairs(list) do if p.Name:lower():find(q,1,true) or p.DisplayName:lower():find(q,1,true) then
         order=order+2
         local target=p; local self=p==player
-        local r=create("Frame",playerList,{Size=UDim2.new(1,-5,0,52),LayoutOrder=order,BackgroundColor3=p.UserId==chosenId and C.border or C.card,BorderSizePixel=0}); corner(r,6)
+        local r=create("Frame",playerList,{Size=UDim2.new(1,-5,0,76),LayoutOrder=order,BackgroundColor3=p.UserId==chosenId and C.border or C.card,BorderSizePixel=0}); corner(r,6)
         local profile=button(r,"",function()
             if self then return end
             local wasOpen=expandedId==target.UserId
@@ -1048,7 +1060,8 @@ local function redrawPlayers()
             local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,11),Size=UDim2.fromOffset(76,30),TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
             button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,11),Size=UDim2.fromOffset(70,30),TextSize=11})
         end
-        playerUI.rows[p]={sub=sub,frame=r}
+        local statLine=text(r,"Stats unknown",11,{Position=UDim2.fromOffset(49,49),Size=UDim2.new(1,-55,0,21),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+        playerUI.rows[p]={sub=sub,frame=r,stats=statLine}
         if not self and expandedId==p.UserId then
             movement.LayoutOrder=order+1; movement.Parent=playerList; movement.Visible=true
         end
@@ -1074,7 +1087,17 @@ lifecycle.spawn(function()
             local root=rootOf(player)
             for p,entry in pairs(playerUI.rows or {}) do
                 local target=rootOf(p)
-                if entry.sub.Parent then entry.sub.Text="@"..p.Name..(p==player and " · Here" or root and target and string.format(" · %.0f studs",(root.Position-target.Position).Magnitude) or " · —") end
+                if entry.sub.Parent then
+                    entry.sub.Text="@"..p.Name..(p==player and " · Here" or root and target and string.format(" · %.0f studs",(root.Position-target.Position).Magnitude) or " · —")
+                    local data=playerBoardIndex[p.Name:lower()]
+                    local parts={}; local any=false
+                    for _,k in ipairs({"FS","BT","TP"}) do
+                        local rank=data and not data.ambiguous and data.ranks[k]
+                        if rank then any=true; parts[#parts+1]=k..": "..statAPI.format(data.values[k]).." (#"..rank..")"
+                        else parts[#parts+1]=k..": —" end
+                    end
+                    entry.stats.Text=any and table.concat(parts,"   ") or "Stats unknown"
+                end
             end
         end
         task.wait(1)
@@ -1127,12 +1150,19 @@ do
         end
         redrawPlayers()
     end)
-    local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5}
+    local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5,['KOS list']=5}
+    button(movement,"KOS list",function()
+        local p=chosenId and Players:GetPlayerByUserId(chosenId)
+        if p and watchListUI.add then watchListUI.add(p.UserId,p.Name) end
+    end,{LayoutOrder=5})
     for _,b in ipairs(movement:GetChildren()) do
         if b:IsA("TextButton") then
             local name=b.Text:match("^(.-)%s+%[") or b.Text
             b.LayoutOrder=actionOrder[name] or 99; b.TextSize=11
         end
+    end
+    for _,obj in ipairs(movement:GetChildren()) do
+        if obj:IsA("TextButton") and obj.Text:match("^Spectate%s") then obj.Visible=false end
     end
     playerUI.stopSpectate=function() watching=false; playerUI.watching=nil; setSpectate(false); restoreCamera() end
     playerUI.spectate=function(p)
@@ -2386,9 +2416,53 @@ local function buildProgress()
     local precisionNote=text(fix,"Raw client data when available; UI fallback can be rounded. Source changes start a new segment.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,28)})
     local buttons,bs=row(fix,3)
     local statsTable=section(statsPage,"Stats Tracker")
-    local quickPage=page("Profile Stats","Current stats and gains from the same fixation session.")
-    local quickSec=section(quickPage,"Current / gained")
-    local quickTime=text(quickSec,"Not started",13,{TextColor3=C.dim,LayoutOrder=0})
+    local quickPage=page("Profile Stats","Daily gains since first observation of the UTC day; manual fixation remains in Statistics.")
+    local quickSec=section(quickPage,"Current / daily gained (UTC)")
+    local dailyPath="NachoHub_Daily_"..tostring(game.PlaceId).."_"..tostring(player.UserId)..".json"
+    local daily={day=-1,values={}}
+    local dailyRaw
+    if type(readfile)=="function" then
+        local ok,raw=pcall(readfile,dailyPath); if ok then dailyRaw=raw end
+    end
+    dailyRaw=dailyRaw or playerGui:GetAttribute("NachoDailyV1")
+    if type(dailyRaw)=="string" then
+        local ok,saved=pcall(function() return Http:JSONDecode(dailyRaw) end)
+        if ok and type(saved)=="table" and type(saved.values)=="table" and type(saved.day)=="number" then daily=saved end
+    end
+    local dailyDirty=false
+    local function saveDaily()
+        if not dailyDirty then return end
+        local ok,raw=pcall(function() return Http:JSONEncode(daily) end)
+        if not ok then return end
+        local cached=pcall(function() playerGui:SetAttribute("NachoDailyV1",raw) end)
+        local saved=type(writefile)=="function" and pcall(writefile,dailyPath,raw) or false
+        if cached or saved then dailyDirty=false end
+    end
+    lifecycle.onStop(saveDaily)
+    local resetLabel=text(quickSec,"Reset in —",12,{TextXAlignment=Enum.TextXAlignment.Right,TextColor3=C.dim,LayoutOrder=-1})
+    local dailyHint=text(quickSec,"",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30),LayoutOrder=0})
+    local function dailyGains(data,now)
+        local day=math.floor(now/86400)
+        if daily.day~=day then daily={day=day,values={}}; dailyDirty=true end
+        local gains={}; local first,last
+        for _,stat in ipairs(api.stats) do
+            local k=stat.key; local x=data[k]
+            if stat.numeric and x and type(x.number)=="number" and api.finite(x.number) then
+                local source=x.source or "UI"
+                local b=daily.values[k]
+                if type(b)~="table" or type(b.n)~="number" or not api.finite(b.n) or b.source~=source or type(b.t)~="number" then
+                    b={n=x.number,source=source,t=now}; daily.values[k]=b; dailyDirty=true
+                end
+                gains[k]=api.finite(x.number-b.n)
+                first=math.min(first or b.t,b.t); last=math.max(last or b.t,b.t)
+            end
+        end
+        resetLabel.Text="Reset in "..api.time((day+1)*86400-now).." (00:00 UTC)"
+        dailyHint.Text=first and ("Baseline: "..os.date("!%H:%M:%S",first).." UTC"..(last~=first and " (some stats started later)" or "")..(type(writefile)~="function" and " | session only" or "")) or "Waiting for readable stats"
+        saveDaily()
+        return gains
+    end
+    local quickTime=text(quickSec,"UTC daily net change",13,{TextColor3=C.dim,LayoutOrder=0})
     local function statRow(parent,values,widths,order,color)
         local line=row(parent,#widths)
         line.LayoutOrder=order; line.Size=UDim2.fromOffset(PAGE_MIN_WIDTH-20,26)
@@ -2529,7 +2603,7 @@ local function buildProgress()
     local function render()
         local seconds=elapsed+(state=="running" and (time()-started) or 0)
         local label=state=="idle" and "Not started" or (state=="paused" and "Paused  |  " or "Running  |  ")..api.time(seconds)
-        elapsedLabel.Text=label; quickTime.Text=label
+        elapsedLabel.Text=label; local dayDelta=dailyGains(monitorSnapshot,os.time())
         startButton.Text=state=="idle" and "Fixate" or (state=="paused" and "Resume" or "Running")
         startButton.Interactable=state~="running"; pauseButton.Interactable=state=="running"; resetButton.Interactable=state~="idle"
         for _,stat in ipairs(api.stats) do
@@ -2542,7 +2616,10 @@ local function buildProgress()
                 color=d>0 and C.green or d<0 and C.accent or C.dim
             end
             cells[k][2].Text=before; cells[k][3].Text=live; cells[k][4].Text=change; cells[k][4].TextColor3=color
-            quickCells[k][2].Text=live; quickCells[k][3].Text=change; quickCells[k][3].TextColor3=color
+            local dd=dayDelta[k]
+            quickCells[k][2].Text=live
+            quickCells[k][3].Text=dd~=nil and ((dd>0 and "+" or dd<0 and "-" or "")..api.format(math.abs(dd))) or none
+            quickCells[k][3].TextColor3=dd and (dd>0 and C.green or dd<0 and C.accent or C.dim) or C.dim
         end
         if state=="running" then sample(false) end
         if statsPage.Visible and gui.Enabled then drawGraph() end
@@ -2609,19 +2686,19 @@ do
     button(panel,"Clear log",function()
         table.clear(consoleLines); lastConsoleMessage=nil; consoleOutput.Text=""
     end,{LayoutOrder=0})
-    consoleOutput=text(panel,table.concat(consoleLines,"\n"),12,{Name="ConsoleOutput",LayoutOrder=1,Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
+    consoleOutput=text(panel,table.concat(consoleLines,"\n"),12,{Name="ConsoleOutput",RichText=true,LayoutOrder=1,Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
     local previousPage="Farm & Teleports"
     consoleButton.Activated:Connect(function()
         if activePage=="Console" then switch(previousPage) else previousPage=activePage or "Farm & Teleports"; switch("Console") end
     end)
 end
--- V2.26: read-only session logs and optional local chat. No gameplay or remote changes.
+-- V2.27: read-only session logs and optional local chat. No gameplay or remote changes.
 do
     local logs=page("Session Logs","Local session history. Killer attribution depends on game-provided data.")
     local settings=section(logs,"Logging controls")
     local joinEnabled,deathEnabled,chatEnabled=false,false,false
     local chatWarning=false
-    local function showInChat(line)
+    local function showInChat(line,kind)
         if not chatEnabled then return end
         -- DisplaySystemMessage is local to this client. Never send a public chat message.
         local ok=pcall(function()
@@ -2629,12 +2706,12 @@ do
             local channels=chat:FindFirstChild("TextChannels")
             local channel=channels and (channels:FindFirstChild("RBXSystem") or channels:FindFirstChild("RBXGeneral"))
             if not channel or not channel:IsA("TextChannel") then error("No default text channel") end
-            local escaped=line:gsub("&","&amp;"):gsub("<","&lt;"):gsub(">","&gt;")
-            channel:DisplaySystemMessage(escaped)
+            channel:DisplaySystemMessage(colorLog(line,kind))
         end)
         if not ok then
             ok=pcall(function()
-                game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage",{Text=line})
+                local c=kind=="joined" and rgb(88,206,136) or kind=="left" and rgb(240,93,101) or rgb(0,0,0)
+                game:GetService("StarterGui"):SetCore("ChatMakeSystemMessage",{Text=line,Color=c})
             end)
         end
         if ok then
@@ -2649,7 +2726,7 @@ do
     local counts={joined=0,left=0,deaths=0}
     local summary=text(settings,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
     local history=section(logs,"Event history (newest first)")
-    local output=text(history,"No events recorded",12,{Name="SessionLogOutput",Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
+    local output=text(history,"No events recorded",12,{Name="SessionLogOutput",RichText=true,Font=Enum.Font.Code,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top,Size=UDim2.new(1,0,0,0),AutomaticSize=Enum.AutomaticSize.Y})
     local function redraw()
         summary.Text=string.format("Joined: %d | Left: %d | Deaths: %d\nStored: %d / %d",counts.joined,counts.left,counts.deaths,#entries,limit)
         output.Text=#entries>0 and table.concat(entries,"\n") or "No events recorded"
@@ -2657,10 +2734,11 @@ do
     local function addEntry(kind,message)
         counts[kind]=counts[kind]+1
         local line="["..os.date("%H:%M:%S").."] "..message
-        table.insert(entries,1,line)
+        table.insert(entries,1,colorLog(line,kind))
         if #entries>limit then table.remove(entries) end
         redraw()
-        showInChat("[Nacho] "..line)
+        say(line,kind)
+        showInChat("[Nacho] "..line,kind)
     end
     local function playerName(p)
         return p.DisplayName==p.Name and "@"..p.Name or p.DisplayName.." (@"..p.Name..")"
@@ -2712,6 +2790,90 @@ do
         revision=revision+1
         if deathWatcher then deathWatcher:Disconnect(); deathWatcher=nil end
     end)
+    redraw()
+end
+
+-- Local server watchlist; alerts only, no targeting or character movement.
+do
+    local p=page("KOS List","Local player-ID watchlist and join alerts. No automatic attacks.")
+    local sec=section(p,"Watchlist")
+    local path="NachoHub_Watchlist_"..tostring(player.UserId)..".json"
+    local entries,showCount={},true
+    local input=field(sec,"Player UserId (numeric)","")
+    local info=text(sec,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
+    local list=section(p,"Saved players")
+    local function normalize(v)
+        local raw=tostring(v):match("^%s*(%d+)%s*$")
+        local n=raw and tonumber(raw)
+        if n and n>=1 and n<=9007199254740991 and n==math.floor(n) then return string.format("%.0f",n) end
+    end
+    local function load()
+        local raw
+        if type(readfile)=="function" then local ok,v=pcall(readfile,path); if ok then raw=v end end
+        raw=raw or playerGui:GetAttribute("NachoWatchlistV1")
+        if type(raw)~="string" then return end
+        local ok,v=pcall(function() return Http:JSONDecode(raw) end)
+        if not ok or type(v)~="table" then return end
+        showCount=v.showCount~=false
+        if type(v.entries)=="table" then for id,name in pairs(v.entries) do local k=normalize(id); if k and type(name)=="string" then entries[k]=name:sub(1,80) end end end
+    end
+    local function save()
+        local ok,raw=pcall(function() return Http:JSONEncode({entries=entries,showCount=showCount}) end)
+        if not ok then return end
+        playerGui:SetAttribute("NachoWatchlistV1",raw)
+        if type(writefile)=="function" then pcall(writefile,path,raw) end
+    end
+    load()
+    local toastGui=create("ScreenGui",playerGui,{Name="NachoWatchlistAlerts",ResetOnSpawn=false,IgnoreGuiInset=false,DisplayOrder=90})
+    local holder=create("Frame",toastGui,{AnchorPoint=Vector2.new(1,1),Position=UDim2.new(1,-16,1,-24),Size=UDim2.fromOffset(300,220),BackgroundTransparency=1})
+    create("UIListLayout",holder,{VerticalAlignment=Enum.VerticalAlignment.Bottom,Padding=UDim.new(0,6),SortOrder=Enum.SortOrder.LayoutOrder})
+    lifecycle.onStop(function() toastGui:Destroy() end)
+    local function notify(pl,already)
+        local t=create("Frame",holder,{Size=UDim2.new(1,0,0,60),BackgroundColor3=rgb(35,25,29),BorderSizePixel=0}); corner(t,7)
+        text(t,already and "KOS List · Already online" or "KOS List · Player joined",13,{Position=UDim2.fromOffset(10,4),Size=UDim2.new(1,-20,0,20),TextColor3=rgb(245,126,126)})
+        text(t,pl.DisplayName.." (@"..pl.Name..")",12,{Position=UDim2.fromOffset(10,25),Size=UDim2.new(1,-20,0,28),TextColor3=rgb(245,245,245),TextTruncate=Enum.TextTruncate.AtEnd})
+        local frames={}; for _,c in ipairs(holder:GetChildren()) do if c:IsA("Frame") then frames[#frames+1]=c end end
+        if #frames>3 then frames[1]:Destroy() end
+        lifecycle.delay(7,function() if t.Parent then t:Destroy() end end)
+    end
+    local function countOnline()
+        local n=0; for _,pl in ipairs(Players:GetPlayers()) do if entries[tostring(pl.UserId)]~=nil then n=n+1 end end
+        return n
+    end
+    watchListUI.title=function() local n=countOnline(); return "KOS List"..(showCount and n>0 and (" ("..n..")") or "") end
+    local function redraw()
+        for _,obj in ipairs(list:GetChildren()) do if obj:GetAttribute("WatchRow") then obj:Destroy() end end
+        local keys={}; for id in pairs(entries) do keys[#keys+1]=id end; table.sort(keys)
+        for i,id in ipairs(keys) do
+            local pl=Players:GetPlayerByUserId(tonumber(id))
+            local r=create("Frame",list,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,32),LayoutOrder=i}); r:SetAttribute("WatchRow",true)
+            text(r,(pl and "[ONLINE] " or "[OFFLINE] ")..(entries[id]~="" and "@"..entries[id].." · " or "")..id,12,{Size=UDim2.new(1,-88,1,0),TextColor3=pl and C.green or C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+            button(r,"Remove",function() entries[id]=nil; save(); redraw() end,{Position=UDim2.new(1,-82,0,0),Size=UDim2.fromOffset(82,30),TextSize=11})
+        end
+        info.Text="Online: "..countOnline().." | Saved: "..#keys..(type(writefile)~="function" and " | session only" or "")
+        if navButtons["KOS List"] then navButtons["KOS List"].Text=(activePage=="KOS List" and "• " or "")..watchListUI.title() end
+        if browser and browser.refreshWatchTitle then browser.refreshWatchTitle() end
+    end
+    watchListUI.add=function(id,name)
+        local key=normalize(id); if not key then say("KOS List: enter a valid numeric UserId"); return end
+        if key==tostring(player.UserId) then say("KOS List: cannot add yourself"); return end
+        local pl=Players:GetPlayerByUserId(tonumber(key))
+        entries[key]=name or (pl and pl.Name) or entries[key] or ""; save(); redraw()
+        say("KOS List: saved "..key)
+        if not pl and entries[key]=="" then lifecycle.spawn(function()
+            local ok,res=pcall(function() return Players:GetNameFromUserIdAsync(tonumber(key)) end)
+            if ok and entries[key]=="" and lifecycle.active then entries[key]=res; save(); redraw() end
+        end) end
+    end
+    button(sec,"Add UserId",function() watchListUI.add(input.Text); input.Text="" end)
+    toggle(sec,"Show online count in category",showCount,function(v) showCount=v; save(); redraw() end)
+    connect(Players.PlayerAdded,function(pl)
+        local id=tostring(pl.UserId)
+        if entries[id]~=nil then entries[id]=pl.Name; save(); notify(pl,false) end
+        redraw()
+    end)
+    connect(Players.PlayerRemoving,function() lifecycle.delay(.2,redraw) end)
+    for _,pl in ipairs(Players:GetPlayers()) do if entries[tostring(pl.UserId)]~=nil then notify(pl,true) end end
     redraw()
 end
 
@@ -3330,9 +3492,9 @@ local sections={
     {"NPC", "NPC center", {{"NPC Farm","NPC Stack"},{"NPC Zone Cycle","Zone cycle"},{"NPC Spawns","NPC locations"},{"Combat","Combat / PP AutoKill"}}},
     {"Statistics", "Statistics & analytics", {{"Stats","Manual fixation / gains"},{"Economy","Economy & upgrades"},{"Rank History","Ranking history"}}},
     {"Profile Stats", "Profile sections", {{"Equipment","Equipment & bonuses"},{"Collections","Collections"},{"Leaderboards","Global rankings"},{"Rank History","Ranking history"}}},
-    {"Settings", "Tools & configuration", {{"Misc","Utilities"},{"Configuration","Location configuration"},{"Console","Diagnostics"},{"Session Logs","Join / Leave & Death logs"},{"Credit","About"},{"ESP","Visual overlay settings"}}}
+    {"Settings", "Tools & configuration", {{"Misc","Misc"},{"Configuration","Config"},{"Session Logs","Logs"},{"ESP","ESP"}}}
 }
-local searchEntries={{"Home","Home"},{"Leaderboards","Leaderboards / player search"},{"Training","Training"},{"NPC","NPC"},{"Statistics","Statistics"},{"Profile Stats","Profile"},{"Settings","Settings"},{"Players","Player List"},{"Mini Monitor","Mini monitor"}}
+local searchEntries={{"Home","Home"},{"Leaderboards","Leaderboards / player search"},{"Training","Training"},{"NPC","NPC"},{"Statistics","Statistics"},{"Profile Stats","Profile"},{"Settings","Settings"},{"Players","Player List"},{"KOS List","KOS List"},{"Mini Monitor","Mini monitor"}}
 local cfg={sample=5,board=15,retention=24,persist=false,bar=true,homeRanks=true,homeProgress=true,favorites={"Training","Leaderboards","Statistics"}}
 local path="NachoHub_Analytics_"..tostring(game.PlaceId).."_"..tostring(player.UserId)..".json"
 local historyPath=path..".history"
@@ -3626,7 +3788,7 @@ local function collectBoards()
         r.ambiguous=ambiguous[key]==true
         if not r.ambiguous then r.values.PP=estimatePP(r.values.FS,r.values.BT,r.values.TP) end
     end
-    index,slots,availability=newIndex,newSlots,newAvailability; lastScan=os.time()
+    index,slots,availability=newIndex,newSlots,newAvailability; playerBoardIndex=newIndex; lastScan=os.time()
     local me=index[selfKey]; local ranks={}
     if me and not me.ambiguous then for k,v in pairs(me.ranks) do ranks[k]=v end end
     append(rankHistory,ranks,10000)
@@ -3914,8 +4076,8 @@ if not loading(90,"Restoring browser layout…") then return end
 -- Browser-style window manager: UI only. Each page is moved, never cloned.
 browser=(function()
     local B={}
-    local labels={Players='Player List',['Farm & Teleports']='Locations',Auto='Auto Train',Misc='Utilities',['Profile Stats']='Profile',Credit='Credits'}
-    local function titleFor(n) return n:sub(1,10)=="__BlankTab" and "New tab" or labels[n] or n end
+    local labels={Players='Player List',['Farm & Teleports']='Locations',Auto='Auto Train',Misc='Misc',Configuration='Config',['Session Logs']='Logs',['Profile Stats']='Profile',Credit='Credits'}
+    local function titleFor(n) if n=="KOS List" and watchListUI.title then return watchListUI.title() end; return n:sub(1,10)=="__BlankTab" and "New tab" or labels[n] or n end
     local tabBar=create('ScrollingFrame',main,{Name='BrowserTabs',Position=UDim2.fromOffset(10,43),Size=UDim2.new(1,-58,0,38),BackgroundColor3=C.side,BorderSizePixel=0,CanvasSize=UDim2.fromOffset(0,0),AutomaticCanvasSize=Enum.AutomaticSize.X,ScrollingDirection=Enum.ScrollingDirection.X,ScrollBarThickness=3,ScrollBarImageColor3=C.border})
     corner(tabBar,6)
     create('UIListLayout',tabBar,{FillDirection=Enum.FillDirection.Horizontal,SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,4)})
@@ -3975,12 +4137,12 @@ browser=(function()
         {'TRAINING',{'Training','Auto','Farm & Teleports','Training Actions','Training Guide','Zone Editor','Return on Death'}},
         {'NPC',{'NPC','NPC Farm','NPC Spawns','NPC Zone Cycle','Combat'}},
         {'LEADERBOARDS',{'Leaderboards'}},
-        {'PLAYERS',{'Players'}},
+        {'PLAYERS',{'Players','KOS List'}},
         {'PROFILE',{'Profile Stats','Equipment','Collections'}},
         {'STATISTICS',{'Statistics','Stats','Economy','Rank History'}},
-        {'SETTINGS',{'Settings','Misc','Configuration','Console','Credit','ESP'}}
+        {'SETTINGS',{'Settings','Misc','Configuration','Session Logs','ESP'}}
     }
-    local primary={Home=true,Training=true,NPC=true,Leaderboards=true,Players=true,['Profile Stats']=true,Statistics=true,Settings=true}
+    local primary={Home=true,Training=true,NPC=true,Leaderboards=true,Players=true,['KOS List']=true,['Profile Stats']=true,Statistics=true,Settings=true}
     local hiddenPages,hiddenGroups,groupHeadings,pageGroups={},{},{},{}
     local function allowed(n)
         return n=='Home' or n=='Settings' or isBlank(n) or (not hiddenPages[n] and not hiddenGroups[pageGroups[n]])
@@ -4009,6 +4171,12 @@ browser=(function()
             b.Text=(n==activePage and '• ' or windows[n] and '↗ ' or '')..titleFor(n)
             b.TextColor3=(n==activePage or windows[n]) and C.accent or C.dim
         end
+    end
+    B.refreshWatchTitle=function()
+        local n="KOS List"; local title=titleFor(n)
+        if tabs[n] then tabs[n].select.Text=title end
+        if windows[n] then windows[n].title.Text=title end
+        redrawTabs()
     end
     local function selectDocked(name)
         activePage=name
