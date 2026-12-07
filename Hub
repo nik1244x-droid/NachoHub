@@ -1,4 +1,4 @@
--- Nacho Hub V2.29 Compact Players & KOS Status. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.30 Player Bring. Native Roblox GUI; no external UI library.
 -- Shared configuration: edit the UserIds below in the published Lua source.
 -- Everyone loading this revision uses the same list. No automatic targeting.
 local SHARED_KOS_IDS = {
@@ -190,7 +190,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.29",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.30",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1088,7 +1088,16 @@ local skills=movement
 local stopTP=periodic(movement,"TP spam",.2,function() tpPlayer() end)
 local stopR=periodic(skills,"Spam R",.5,function() local r=rootOf(player); if r then local p=r.Position; remote({"Skill_SpherePunch",Vector3.new(p.X,999999,p.Z)}) end end)
 local stopC=periodic(skills,"Spam C",.35,function() if rootOf(player) then remote({"Skill_Punch","Left"}); remote({"Skill_Punch","Right"}) end end)
-playerUI.stopActions=function() stopPeriodic("TP spam",stopTP); stopPeriodic("Spam R",stopR); stopPeriodic("Spam C",stopC); if playerUI.stopSpectate then playerUI.stopSpectate() end end
+-- Explicitly selected player only. Local position writes may not replicate to the server.
+local stopBring=periodic(movement,"Bring",.1,function()
+    local target=chosenId and Players:GetPlayerByUserId(chosenId)
+    if not target or target==player then return end
+    local sourceRoot,targetRootPart=rootOf(player),rootOf(target)
+    if sourceRoot and targetRootPart then
+        targetRootPart.CFrame=sourceRoot.CFrame+Vector3.new(3,1,0)
+    end
+end)
+playerUI.stopActions=function() stopPeriodic("TP spam",stopTP); stopPeriodic("Spam R",stopR); stopPeriodic("Spam C",stopC); stopPeriodic("Bring",stopBring); if playerUI.stopSpectate then playerUI.stopSpectate() end end
 redrawPlayers()
 lifecycle.spawn(function()
     while alive and gui.Parent do
@@ -1169,10 +1178,7 @@ do
         end
         redrawPlayers()
     end)
-    local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5,['KOS list']=5}
-    button(movement,"KOS list",function()
-        switch("KOS List")
-    end,{LayoutOrder=5})
+    local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5,['Bring']=5}
     for _,b in ipairs(movement:GetChildren()) do
         if b:IsA("TextButton") then
             local name=b.Text:match("^(.-)%s+%[") or b.Text
