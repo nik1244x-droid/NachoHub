@@ -1,4 +1,14 @@
--- Nacho Hub V2.27 Session Logs & Local Chat. Native Roblox GUI; no external UI library.
+-- Nacho Hub V2.28 Shared KOS & Layout. Native Roblox GUI; no external UI library.
+-- Shared configuration: edit the UserIds below in the published Lua source.
+-- Everyone loading this revision uses the same list. No automatic targeting.
+local SHARED_KOS_IDS = {
+    -- Add Roblox UserIds here, one per line (number or quoted digits).
+643822215,
+747161670,
+11532573856,
+887318086,
+
+}
 -- BT weight requests use normal equipment protocol; no simultaneous-equipment bypass.
 -- Game-specific callbacks use the protocol in the supplied v2 script.
 local hubStarted = time()
@@ -180,7 +190,7 @@ local vp=camera and camera.ViewportSize or Vector2.new(1200,800)
 local w,h=math.min(1000,vp.X-24),math.min(710,vp.Y-24)
 local main=create("Frame",gui,{Name="Window",BackgroundColor3=C.bg,BorderSizePixel=0,Size=UDim2.fromOffset(w,h),Position=UDim2.fromOffset(math.max(0,(vp.X-w)/2),math.max(0,(vp.Y-h)/2))}); corner(main,9); stroke(main)
 local header=create("Frame",main,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,43),Active=true})
-text(header,"Nacho Hub V2.27",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
+text(header,"Nacho Hub V2.28",15,{Position=UDim2.fromOffset(15,0),Size=UDim2.new(1,-155,1,0),Font=Enum.Font.GothamBold})
 -- Minimized Nacho Hub icon: embedded pixels from the supplied image.
 local mini=button(gui,"",nil,{Name="NachoHubIcon",Visible=false,Size=UDim2.fromOffset(56,56),BackgroundColor3=C.bg,ClipsDescendants=true}); corner(mini,8); stroke(mini,C.border)
 local miniArt=create("ImageLabel",mini,{Name="Catgirl",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ScaleType=Enum.ScaleType.Fit,Active=false}); corner(miniArt,8)
@@ -1051,17 +1061,16 @@ local function redrawPlayers()
             choosePlayer(target)
             expandedId=not wasOpen and target.UserId or nil
             redrawPlayers()
-        end,{BackgroundTransparency=1,Size=UDim2.new(1,-235,1,0)})
+        end,{BackgroundTransparency=1,Size=UDim2.new(1,0,1,0)})
         local avatar=create("ImageLabel",profile,{BackgroundTransparency=1,Position=UDim2.fromOffset(6,8),Size=UDim2.fromOffset(36,36),Image="rbxthumb://type=AvatarHeadShot&id="..p.UserId.."&w=150&h=150"}); corner(avatar,18)
-        text(profile,p.DisplayName..(self and "  [YOU]" or ""),13,{Position=UDim2.fromOffset(49,5),Size=UDim2.new(1,-52,0,20),TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamMedium})
-        local sub=text(profile,"@"..p.Name,11,{Position=UDim2.fromOffset(49,27),Size=UDim2.new(1,-52,0,16),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
+        text(profile,p.DisplayName..(self and "  [YOU]" or ""),13,{Position=UDim2.fromOffset(49,5),Size=UDim2.new(1,self and -55 or -287,0,20),TextTruncate=Enum.TextTruncate.AtEnd,Font=Enum.Font.GothamMedium})
+        local sub=text(profile,"@"..p.Name.."   |   Stats unknown",11,{Position=UDim2.fromOffset(49,self and 27 or 34),Size=UDim2.new(1,-55,0,36),TextColor3=C.dim,TextWrapped=true,TextYAlignment=Enum.TextYAlignment.Top})
         if not self then
-            button(r,"Teleport",function() choosePlayer(target); if not tpPlayer() then say("Target unavailable") end; redrawPlayers() end,{Position=UDim2.new(1,-232,0,11),Size=UDim2.fromOffset(72,30),TextSize=11})
-            local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,11),Size=UDim2.fromOffset(76,30),TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
-            button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,11),Size=UDim2.fromOffset(70,30),TextSize=11})
+            button(r,"Teleport",function() choosePlayer(target); if not tpPlayer() then say("Target unavailable") end; redrawPlayers() end,{Position=UDim2.new(1,-232,0,5),Size=UDim2.fromOffset(72,25),ZIndex=2,TextSize=11})
+            local hi=button(r,playerHighlights[p.UserId] and "Highlighted" or "Highlight",function() playerHighlights[target.UserId]=not playerHighlights[target.UserId] or nil; redrawPlayers() end,{Position=UDim2.new(1,-155,0,5),Size=UDim2.fromOffset(76,25),ZIndex=2,TextSize=11,TextColor3=playerHighlights[p.UserId] and C.green or C.dim})
+            button(r,playerUI.watching==p.UserId and "Stop view" or "Spectate",function() if playerUI.spectate then playerUI.spectate(target) end; redrawPlayers() end,{Position=UDim2.new(1,-74,0,5),Size=UDim2.fromOffset(70,25),ZIndex=2,TextSize=11})
         end
-        local statLine=text(r,"Stats unknown",11,{Position=UDim2.fromOffset(49,49),Size=UDim2.new(1,-55,0,21),TextColor3=C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
-        playerUI.rows[p]={sub=sub,frame=r,stats=statLine}
+        playerUI.rows[p]={sub=sub,frame=r}
         if not self and expandedId==p.UserId then
             movement.LayoutOrder=order+1; movement.Parent=playerList; movement.Visible=true
         end
@@ -1088,7 +1097,7 @@ lifecycle.spawn(function()
             for p,entry in pairs(playerUI.rows or {}) do
                 local target=rootOf(p)
                 if entry.sub.Parent then
-                    entry.sub.Text="@"..p.Name..(p==player and " · Here" or root and target and string.format(" · %.0f studs",(root.Position-target.Position).Magnitude) or " · —")
+                    local location="@"..p.Name..(p==player and " · Here" or root and target and string.format(" · %.0f studs",(root.Position-target.Position).Magnitude) or " · —")
                     local data=playerBoardIndex[p.Name:lower()]
                     local parts={}; local any=false
                     for _,k in ipairs({"FS","BT","TP"}) do
@@ -1096,7 +1105,7 @@ lifecycle.spawn(function()
                         if rank then any=true; parts[#parts+1]=k..": "..statAPI.format(data.values[k]).." (#"..rank..")"
                         else parts[#parts+1]=k..": —" end
                     end
-                    entry.stats.Text=any and table.concat(parts,"   ") or "Stats unknown"
+                    entry.sub.Text=location.."   |   "..(any and table.concat(parts,"   ") or "Stats unknown")
                 end
             end
         end
@@ -1152,8 +1161,7 @@ do
     end)
     local actionOrder={['TP to player']=1,['TP spam']=2,['Spam R']=3,['Spam C']=4,['Spectate']=5,['KOS list']=5}
     button(movement,"KOS list",function()
-        local p=chosenId and Players:GetPlayerByUserId(chosenId)
-        if p and watchListUI.add then watchListUI.add(p.UserId,p.Name) end
+        switch("KOS List")
     end,{LayoutOrder=5})
     for _,b in ipairs(movement:GetChildren()) do
         if b:IsA("TextButton") then
@@ -1195,7 +1203,7 @@ do
     }
     local selectedFont=2
     local settings=page("Settings","Customize the appearance of Nacho Hub.")
-    local fontPanel=section(settings,"ESP font")
+    local fontPanel=section(settings,"ESP font"); fontPanel.LayoutOrder=3
     local preview=text(fontPanel,"PlayerName (@Username)\nHP: 58%  |  Dist: 8 studs",15,{
         Font=fontOptions[selectedFont].font,TextColor3=rgb(245,245,245),TextStrokeColor3=rgb(12,12,14),TextStrokeTransparency=.35,
         TextXAlignment=Enum.TextXAlignment.Center,Size=UDim2.new(1,0,0,48),LayoutOrder=1})
@@ -2793,34 +2801,39 @@ do
     redraw()
 end
 
--- Local server watchlist; alerts only, no targeting or character movement.
+-- Shared server watchlist; alerts only, no targeting or character movement.
 do
-    local p=page("KOS List","Local player-ID watchlist and join alerts. No automatic attacks.")
+    local p=page("KOS List","Shared list from the script configuration. Join alerts only.")
     local sec=section(p,"Watchlist")
-    local path="NachoHub_Watchlist_"..tostring(player.UserId)..".json"
+    local path="NachoHub_SharedWatchlistPrefs_"..tostring(player.UserId)..".json"
     local entries,showCount={},true
-    local input=field(sec,"Player UserId (numeric)","")
+    text(sec,"Shared list • edit SHARED_KOS_IDS in the published script.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,30)})
     local info=text(sec,"",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,32)})
-    local list=section(p,"Saved players")
+    local list=section(p,"Shared players")
     local function normalize(v)
         local raw=tostring(v):match("^%s*(%d+)%s*$")
         local n=raw and tonumber(raw)
         if n and n>=1 and n<=9007199254740991 and n==math.floor(n) then return string.format("%.0f",n) end
     end
+    for _,id in ipairs(SHARED_KOS_IDS) do
+        local key=normalize(id)
+        if key then entries[key]="" end
+    end
     local function load()
         local raw
         if type(readfile)=="function" then local ok,v=pcall(readfile,path); if ok then raw=v end end
-        raw=raw or playerGui:GetAttribute("NachoWatchlistV1")
+        raw=raw or playerGui:GetAttribute("NachoSharedWatchlistPrefsV1") or playerGui:GetAttribute("NachoWatchlistV1")
+        if not raw and type(readfile)=="function" then local ok,v=pcall(readfile,"NachoHub_Watchlist_"..tostring(player.UserId)..".json"); if ok then raw=v end end
         if type(raw)~="string" then return end
         local ok,v=pcall(function() return Http:JSONDecode(raw) end)
         if not ok or type(v)~="table" then return end
         showCount=v.showCount~=false
-        if type(v.entries)=="table" then for id,name in pairs(v.entries) do local k=normalize(id); if k and type(name)=="string" then entries[k]=name:sub(1,80) end end end
+        -- Legacy local membership is deliberately ignored; only preference is restored.
     end
     local function save()
-        local ok,raw=pcall(function() return Http:JSONEncode({entries=entries,showCount=showCount}) end)
+        local ok,raw=pcall(function() return Http:JSONEncode({showCount=showCount}) end)
         if not ok then return end
-        playerGui:SetAttribute("NachoWatchlistV1",raw)
+        playerGui:SetAttribute("NachoSharedWatchlistPrefsV1",raw)
         if type(writefile)=="function" then pcall(writefile,path,raw) end
     end
     load()
@@ -2847,29 +2860,17 @@ do
         for i,id in ipairs(keys) do
             local pl=Players:GetPlayerByUserId(tonumber(id))
             local r=create("Frame",list,{BackgroundTransparency=1,Size=UDim2.new(1,0,0,32),LayoutOrder=i}); r:SetAttribute("WatchRow",true)
-            text(r,(pl and "[ONLINE] " or "[OFFLINE] ")..(entries[id]~="" and "@"..entries[id].." · " or "")..id,12,{Size=UDim2.new(1,-88,1,0),TextColor3=pl and C.green or C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
-            button(r,"Remove",function() entries[id]=nil; save(); redraw() end,{Position=UDim2.new(1,-82,0,0),Size=UDim2.fromOffset(82,30),TextSize=11})
+            local name=pl and pl.Name or entries[id]
+            text(r,(pl and "[ONLINE] " or "[OFFLINE] ")..(name~="" and "@"..name.." · " or "")..id,12,{Size=UDim2.new(1,0,1,0),TextColor3=pl and C.green or C.dim,TextTruncate=Enum.TextTruncate.AtEnd})
         end
-        info.Text="Online: "..countOnline().." | Saved: "..#keys..(type(writefile)~="function" and " | session only" or "")
+        info.Text="Online: "..countOnline().." | Shared: "..#keys..(#keys==0 and " | No IDs configured" or "")
         if navButtons["KOS List"] then navButtons["KOS List"].Text=(activePage=="KOS List" and "• " or "")..watchListUI.title() end
         if browser and browser.refreshWatchTitle then browser.refreshWatchTitle() end
     end
-    watchListUI.add=function(id,name)
-        local key=normalize(id); if not key then say("KOS List: enter a valid numeric UserId"); return end
-        if key==tostring(player.UserId) then say("KOS List: cannot add yourself"); return end
-        local pl=Players:GetPlayerByUserId(tonumber(key))
-        entries[key]=name or (pl and pl.Name) or entries[key] or ""; save(); redraw()
-        say("KOS List: saved "..key)
-        if not pl and entries[key]=="" then lifecycle.spawn(function()
-            local ok,res=pcall(function() return Players:GetNameFromUserIdAsync(tonumber(key)) end)
-            if ok and entries[key]=="" and lifecycle.active then entries[key]=res; save(); redraw() end
-        end) end
-    end
-    button(sec,"Add UserId",function() watchListUI.add(input.Text); input.Text="" end)
     toggle(sec,"Show online count in category",showCount,function(v) showCount=v; save(); redraw() end)
     connect(Players.PlayerAdded,function(pl)
         local id=tostring(pl.UserId)
-        if entries[id]~=nil then entries[id]=pl.Name; save(); notify(pl,false) end
+        if entries[id]~=nil then entries[id]=pl.Name; notify(pl,false) end
         redraw()
     end)
     connect(Players.PlayerRemoving,function() lifecycle.delay(.2,redraw) end)
@@ -3565,7 +3566,7 @@ end
 for _,entry in ipairs(sections) do
     local id,desc,links=entry[1],entry[2],entry[3]
     local p=pages[id] or page(id,desc)
-    local panel=section(p,desc); panel.LayoutOrder=0
+    local panel=section(p,desc); panel.LayoutOrder=id=="Settings" and 2 or 0
     for i=1,#links,2 do
         local r,sz=row(panel,2)
         for j=i,math.min(i+1,#links) do
@@ -4351,9 +4352,7 @@ browser=(function()
     local mode,index='Dark',1
     local appearance=section(pages.Settings,'Appearance')
     appearance.LayoutOrder=0
-    for _,child in ipairs(pages.Settings:GetChildren()) do
-        if child:IsA('Frame') and child~=appearance then child.LayoutOrder=1 end
-    end
+    -- Preserve explicit Settings section order.
     text(appearance,'Mode and accent palette are independent.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,28)})
     local modeRow,modeSize=row(appearance,2)
     local modeButtons,paletteButtons={},{}
@@ -4454,7 +4453,7 @@ browser=(function()
             if type(stored.hiddenGroups)=='table' then for n,v in pairs(stored.hiddenGroups) do if groupHeadings[n] and n~='HOME' and v==true then hiddenGroups[n]=true end end end
         end
         local panel=section(pages.Settings,'Hub visibility')
-        panel.LayoutOrder=2
+        panel.LayoutOrder=4
         text(panel,'Choose a small launcher or hide all hub windows with a keyboard shortcut.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
         local r,sz=row(panel,2)
         local iconBtn,keyBtn,bindBtn,saveToggle
@@ -4496,7 +4495,7 @@ browser=(function()
             if manual then say(message) end
         end
         -- Hidden pages are closed, not destroyed; running legacy functions are not altered.
-        local catPanel=section(pages.Settings,'Categories & pages'); catPanel.LayoutOrder=4
+        local catPanel=section(pages.Settings,'Categories & pages'); catPanel.LayoutOrder=6
         text(catPanel,'Hide pages or groups; saved immediately. Home and Settings stay accessible. Hiding a page does not stop its active functions.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,42)})
         saveStatus=text(catPanel,'Settings will be saved on change.',11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,26)})
         local groupToggles,pageToggles={},{}
@@ -4537,7 +4536,7 @@ browser=(function()
         lifecycle.onStop(function() if autoSave then saveUI(false) end end)
         button(panel,'Unload hub completely',function() lifecycle.stop() end)
         local session=section(pages.Settings,'Session & Configuration')
-        session.LayoutOrder=3
+        session.LayoutOrder=5
         text(session,'Restores appearance, tabs and window layout. Automation is not automatically resumed. Hub starts visible.',12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,40)})
         saveToggle=button(session,'',function()
             autoSave=not autoSave; saveToggle.Text='Auto save UI  ['..(autoSave and 'ON' or 'OFF')..']'; saveUI(true)
