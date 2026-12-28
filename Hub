@@ -3220,6 +3220,85 @@ for _,k in ipairs({"FS","BT","PP","MS","JF"}) do upgradesRows[k]=pairLabel(upgra
 local packs=section(economy,"Crafting prices")
 local packRows={}; for i=1,10 do packRows[i]=pairLabel(packs,"Pack "..i) end
 local guide=page("Training Guide","Zone number and required stat. Displayed configuration, not a guarantee of survival.")
+-- BEGIN Training Atlas reference update (2026-12-28) — display-only; no new game actions.
+do
+    local function atlasLines(parent, rows)
+        for _, line in ipairs(rows) do
+            text(parent,line,12,{TextWrapped=true,TextColor3=C.text,Size=UDim2.new(1,0,0,30)})
+        end
+    end
+    local pp = section(guide,"2026-12-28 | PP zones (updated reference)")
+    text(pp,"Verified user-supplied thresholds; older references below are unchanged.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,34)})
+    atlasLines(pp,{
+        "01   First Lawn | 1M PP",
+        "02   Second Lawn | 1B PP",
+        "03   Bridge | 1T PP",
+        "04   Waterfall | 1Qa PP",
+        "05   Spirit Lantern | 100Qa PP",
+        "06   Yin Yang Lawn | 4.3Qi PP",
+        "07   Life Tree | 820Qi PP",
+        "08   Mind Moai | 29Sx PP",
+        "09   Spirit Gate | 5.2Sp PP",
+        "10   Crescent Moon | 660Sp PP",
+        "11   Stone Lotus | 94Oc PP",
+        "12   Floating Lantern | 63No PP",
+        "13   Quiet Bell | 35Dc PP",
+        "14   Sky Pine | 19Ud PP",
+        "15   Old Turtle | 7.2Dd PP",
+        "16   Pink Tree | 4.7Td PP",
+    })
+    local fs = section(guide,"2026-12-28 | FS weights I-XV")
+    atlasLines(fs,{
+        "Weight I | 300T FS",
+        "Weight II | 30Qa FS",
+        "Weight III | 3Qi FS",
+        "Weight IV | 300Qi FS",
+        "Weight V | 5.3Sx FS",
+        "Weight VI | 150Sx FS",
+        "Weight VII | 3.5Sp FS",
+        "Weight VIII | 74Sp FS",
+        "Weight IX | 1.7Oc FS",
+        "Weight X | 62Oc FS",
+        "Weight XI | 1.7No FS",
+        "Weight XII | 34No FS",
+        "Weight XIII | 630No FS",
+        "Weight XIV | 18Dc FS",
+        "Weight XV | 490Dc FS",
+    })
+    local bt = section(guide,"2026-12-28 | Body Chains I-X")
+    text(bt,"Columns 01–08 follow the supplied area order.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,28)})
+    text(bt,"Body Chain I",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 25T       02: 61T","03: 151.8T       04: 374T","05: 921.8T       06: 2.271Qa","07: 5.597Qa       08: 13.79Qa"})
+    text(bt,"Body Chain II",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 34Qa       02: 97.06Qa","03: 277Qa       04: 791Qa","05: 2.258Qi       06: 6.446Qi","07: 18.40Qi       08: 52.54Qi"})
+    text(bt,"Body Chain III",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 150Qi       02: 397.5Qi","03: 1.053Sx       04: 2.791Sx","05: 7.397Sx       06: 19.60Sx","07: 51.94Sx       08: 137.6Sx"})
+    text(bt,"Body Chain IV",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 380Sx       02: 826.3Sx","03: 1.796Sp       04: 3.907Sp","05: 8.496Sp       06: 18.47Sp","07: 40.17Sp       08: 87.35Sp"})
+    text(bt,"Body Chain V",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 190Sp       02: 384Sp","03: 779.4Sp       04: 1.569Oc","05: 3.172Oc       06: 6.413Oc","07: 12.96Oc       08: 26.21Oc"})
+    text(bt,"Body Chain VI",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 53Oc       02: 124.4Oc","03: 292.2Oc       04: 686.2Oc","05: 1.611No       06: 3.784No","07: 8.885No       08: 20.86No"})
+    text(bt,"Body Chain VII",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 49No       02: 101No","03: 208.2No       04: 429.4No","05: 885.3No       06: 1.825Dc","07: 3.763Dc       08: 7.758Dc"})
+    text(bt,"Body Chain VIII",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 16Dc       02: 35.59Dc","03: 79.18Dc       04: 176.1Dc","05: 391.8Dc       06: 871.7Dc","07: 1.939Ud       08: 4.314Ud"})
+    text(bt,"Body Chain IX",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 9.6Ud       02: 18.93Ud","03: 37.35Ud       04: 73.67Ud","05: 145.3Ud       06: 286.6Ud","07: 565.4Ud       08: 1.115Dd"})
+    text(bt,"Body Chain X",13,{TextColor3=C.accent,Font=Enum.Font.GothamBold,Size=UDim2.new(1,0,0,25)})
+    atlasLines(bt,{"01: 2.2Dd       02: 5.122Dd","03: 11.92Dd       04: 27.76Dd","05: 64.65Dd       06: 150.5Dd","07: 350.4Dd       08: 816Dd"})
+    local locations = section(guide,"2026-12-28 | New PP coordinates (reference)")
+    atlasLines(locations,{
+        "Stone Lotus | 94Oc PP | -1826.58167, 5473.21777, -680.489502",
+        "Floating Lantern | 63No PP | -2369.16162, 5513.00488, -1245.29749",
+        "Quiet Bell | 35Dc PP | -3134.98096, 5553.00635, -1057.6095",
+        "Sky Pine | 19Ud PP | -3350.948, 5592.99756, -304.834534",
+        "Old Turtle | 7.2Dd PP | -2807.70142, 5628.00732, 242.53038",
+        "Pink Tree | 4.7Td PP | -2051.08838, 5682.99805, 74.9686661",
+    })
+end
+-- END Training Atlas reference update
+
 local guideRows={}
 local btGuide=section(guide,"BT zone requirements")
 do
