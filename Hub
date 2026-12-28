@@ -729,6 +729,12 @@ add("p7","Psychic","Psychic 1Sx",-2612.35425,5568.24219,-545.943542,1e21)
 add("p8","Psychic","Psychic 250Sx",-2648.24512,5580.02686,-435.617157,2.5e23)
 add("p9","Psychic","Psychic 60Sp",-2631.78784,5550.77441,-504.055176,6e25)
 add("p10","Psychic","Psychic 15Oc",-2742.36353,5634.81445,-538.53833,1.5e28)
+add("p11","Psychic","Psychic 94Oc",-1826.58167,5473.21777,-680.489502,94e27)
+add("p12","Psychic","Psychic 63No",-2369.16162,5513.00488,-1245.29749,63e30)
+add("p13","Psychic","Psychic 35Dc",-3134.98096,5553.00635,-1057.6095,35e33)
+add("p14","Psychic","Psychic 19Ud",-3350.948,5592.99756,-304.834534,19e36)
+add("p15","Psychic","Psychic 7.2Dd",-2807.70142,5628.00732,242.53038,7.2e39)
+add("p16","Psychic","Psychic 4.7Td",-2051.08838,5682.99805,74.9686661,4.7e42)
 add("b1","Body","Body 100",365,249,-445,399); add("b2","Body","Body 10K",349,263,-490,39999); add("b3","Body","Body 100K",1640,258,2244,399999); add("b4","Body","Body 1M",-2307,976,1068,3999999); add("b5","Body","Body 10M",-2024,714,-1860,39999999); add("b6","Body","Body 1B",-254,286,980,3999999999); add("b7","Body","Body 100B",-271,279,991,399999999999); add("b8","Body","Body 10T",-281.43045,283.582733,1006.6073,39999999999999)
 local function byId(id) for _,z in ipairs(zones) do if z.id==id then return z end end end
 local function finite(n) return type(n)=="number" and n==n and math.abs(n)<1e9 end
@@ -747,13 +753,13 @@ local function decodeConfig(raw)
     if not ok or type(data)~="table" or data.version~=1 or type(data.zones)~="table" or #data.zones>300 then return false end
     local result,seen={},{}
     for _,z in ipairs(data.zones) do
-        if type(z)~="table" or type(z.id)~="string" or #z.id>80 or seen[z.id] or type(z.name)~="string" or #z.name<1 or #z.name>80 or not table.find(categories,z.cat) or not finite(z.x) or not finite(z.y) or not finite(z.z) or not validColor(z.color) or type(z.threshold)~="number" or z.threshold~=z.threshold or z.threshold<0 or z.threshold>1e30 then return false end
+        if type(z)~="table" or type(z.id)~="string" or #z.id>80 or seen[z.id] or type(z.name)~="string" or #z.name<1 or #z.name>80 or not table.find(categories,z.cat) or not finite(z.x) or not finite(z.y) or not finite(z.z) or not validColor(z.color) or type(z.threshold)~="number" or z.threshold~=z.threshold or z.threshold<0 or z.threshold>1e45 then return false end
         seen[z.id]=true; result[#result+1]=z
     end
     if #result==0 then return false end
     -- Merge new built-in PP zones into older saved configurations.
     -- Keep existing custom points and user-edited zones intact.
-    for i=5,10 do
+    for i=5,16 do
         local id="p"..i
         local default=byId(id)
         if not seen[id] and default then
@@ -806,11 +812,19 @@ local function refreshEditor()
     nameBox.Text=z.name; coordBox.Text=coords(z); colorBox.Text=z.color; zoneInfo.Text="Category: "..z.cat.."  |  ID: "..z.id; refreshReturn()
 end
 local trainingDisplay={chain=0,weight=0,autoMode=nil,chainAdvance=true,
+    -- Body Chain thresholds transcribed from the user's screenshot (8 zones per chain).
+    -- Row 1 is the base/no-chain reference; rows 2-11 are Chains I-X.
     bt={{100,1e4,1e5,1e6,1e7,1e9,1e11,1e13},
-        {25e12,66.25e12,175.5e12,465.2e12,1.232e15,3.267e15,8.657e15,22.94e15},
-        {60e15,159e15,421.3e15,1.116e18,2.958e18,7.841e18,20.77e18,55.06e18},
-        {150e18,397.5e18,1.053e21,2.791e21,7.397e21,19.60e21,51.94e21,137.6e21},
-        {399.9e21,1.059e24,2.808e24,7.443e24,19.72e24,52.27e24,138.5e24,367.0e24}},
+        {125e12,611e12,151.8e15,341e15,921.8e15,2.271e18,5.597e18,13.79e18},
+        {34e18,97.06e18,277e18,791e18,2.258e21,6.446e21,18.4e21,52.54e21},
+        {150e21,397.5e21,1053e21,2791e21,7397e21,19.60e24,51.94e24,137.6e24},
+        {380e21,826.3e21,1.796e24,3.907e24,8.496e24,18.47e24,40.17e24,87.35e24},
+        {190e24,384e24,779.4e24,1.569e27,3.172e27,6.413e27,12.96e27,26.21e27},
+        {53e27,124.4e27,292.2e27,686.2e27,1.611e30,3.784e30,8.885e30,20.86e30},
+        {49e30,101e30,208.2e30,429.4e30,885.3e30,1.825e33,3.763e33,7.758e33},
+        {16e33,35.59e33,79.18e33,176.1e33,391.8e33,871.7e33,1.939e36,4.314e36},
+        {9.6e36,18.93e36,37.35e36,73.67e36,145.3e36,286.6e36,565.4e36,1.115e39},
+        {2.2e39,5.122e39,11.92e39,27.76e39,64.65e39,150.5e39,350.4e39,816e39}},
     fsWeights={3e14,3e16,3e18,3e20,3e22,3e24,3e26},fsZones={19,1e5,1e9,1e11,1e13}}
 -- BT auto travel: wait for the next four-significant-digit display step.
 -- Keep reference requirements intact; do not apply this to FS or PP.
@@ -862,7 +876,7 @@ function trainingDisplay.btView(value,plan)
     if trainingDisplay.chainAdvance and choice~=0 and type(value)=="number" then
         local start=choice or 0
         tier=start
-        for i=math.max(1,start),4 do
+        for i=math.max(1,start),10 do
             if value>=trainingDisplay.safeBT(trainingDisplay.bt[i+1][1]) then tier=i end
         end
     end
@@ -886,7 +900,7 @@ end
 function trainingDisplay.milestoneLabel(m,format)
     if not m then return "—" end
     if m.kind=="chain" then
-        return "Chains "..(({"I","II","III","IV"})[m.tier] or tostring(m.tier)).." / Zone 1 — "..format(m.training).." BT"
+        return "Chains "..(({"I","II","III","IV","V","VI","VII","VIII","IX","X"})[m.tier] or tostring(m.tier)).." / Zone 1 — "..format(m.training).." BT"
     end
     if m.kind=="weight" then
         return "Dumbbell "..(({"I","II","III","IV","V","VI","VII"})[m.tier] or tostring(m.tier)).." — "..format(m.training).." FS"
@@ -898,7 +912,7 @@ local function redraw()
     for n,b in pairs(catButtons) do b.TextColor3=n==cat and C.accent or C.dim end
     for _,z in ipairs(zones) do if z.cat==cat then
         local item=z
-        local names={f={"19 FS","100K FS","1B FS","100B FS","10T FS"},p={"1M PP","1B PP","1T PP","1Qa PP","100Qa PP","10Qi PP","1Sx PP","250Sx PP","60Sp PP","15Oc PP"},b={"100 BT","10K BT","100K BT","1M BT","10M BT","1B BT","100B BT","10T BT"}}
+        local names={f={"19 FS","100K FS","1B FS","100B FS","10T FS"},p={"1M PP","1B PP","1T PP","1Qa PP","100Qa PP","10Qi PP","1Sx PP","250Sx PP","60Sp PP","15Oc PP","94Oc PP","63No PP","35Dc PP","19Ud PP","7.2Dd PP","4.7Td PP"},b={"100 BT","10K BT","100K BT","1M BT","10M BT","1B BT","100B BT","10T BT"}}
         local prefix,number=z.id:match("^([fpb])(%d+)$")
         local required=prefix and names[prefix] and names[prefix][tonumber(number)]
         local i=tonumber(number)
@@ -921,7 +935,7 @@ do
         b1.Text=trainingDisplay.chain==0 and "BT: No chain" or "BT: Chain "..trainingDisplay.chain
         b2.Text=trainingDisplay.weight==0 and "FS: No weight" or "FS: Weight "..trainingDisplay.weight
     end
-    b1=button(r,"",function() local t=(trainingDisplay.chain+1)%5; if trainingDisplay.selectChain then trainingDisplay.selectChain(t) else trainingDisplay.chain=t; sync(); redraw() end end,{Size=sz})
+    b1=button(r,"",function() local t=(trainingDisplay.chain+1)%11; if trainingDisplay.selectChain then trainingDisplay.selectChain(t) else trainingDisplay.chain=t; sync(); redraw() end end,{Size=sz})
     b2=button(r,"",function() local t=(trainingDisplay.weight+1)%8; if trainingDisplay.selectWeight then trainingDisplay.selectWeight(t) else trainingDisplay.weight=t; sync(); redraw() end end,{Size=sz})
     trainingDisplay.sync=sync; sync()
 end
@@ -933,7 +947,7 @@ local function teleport(z)
 end
 local milestones = {
     FSTxt={{id="f1",training=19},{id="f2",training=99999},{id="f3",training=1.001e9},{id="f4",training=1.001e11},{id="f5",training=1.001e13}},
-    PPTxt={{id="p1",training=1.001e6},{id="p2",training=1.001e9},{id="p3",training=1.001e12},{id="p4",training=1.001e15},{id="p5",training=1e17},{id="p6",training=1e19},{id="p7",training=1e21},{id="p8",training=2.5e23},{id="p9",training=6e25},{id="p10",training=1.5e28}},
+    PPTxt={{id="p1",training=1.001e6},{id="p2",training=1.001e9},{id="p3",training=1.001e12},{id="p4",training=1.001e15},{id="p5",training=1e17},{id="p6",training=1e19},{id="p7",training=1e21},{id="p8",training=2.5e23},{id="p9",training=6e25},{id="p10",training=1.5e28},{id="p11",training=94e27},{id="p12",training=63e30},{id="p13",training=35e33},{id="p14",training=19e36},{id="p15",training=7.2e39},{id="p16",training=4.7e42}},
     BTTxt={}
 }
 for i,n in ipairs({100,1e4,1e5,1e6,1e7,1e9,1e11,1e13}) do
@@ -1632,6 +1646,61 @@ local function buildProgress()
         if now-toolBatch.lastRequest<.3 then return nil end
         toolBatch.lastRequest=now
         say("Training request: "..command.." "..tostring(tier))
+
+        -- BT Weight uses the game's current GUI buttons, not a guessed remote payload.
+        -- In the updated layout: TxtBtn1 = Unequip, TxtBtn2 = Chain I, ...,
+        -- TxtBtn11 = Chain X. TxtBtn12 is intentionally not used (Chain XI).
+        if command=="BTWeight_Request" then
+            if type(tier)~="number" or tier%1~=0 or tier<0 or tier>10 then
+                say("BT button selection rejected: tier must be 0..10")
+                return false
+            end
+            local panel=weightMenu("BTWeight")
+            if not panel then
+                say("BTWeightFrame not found")
+                return false
+            end
+            local index=tier+1
+            local buttonName="TxtBtn"..index
+            -- Exact live path supplied by the user:
+            -- PlayerGui.ScreenGui.BTWeightFrame.TxtBtn1 (Unequip),
+            -- TxtBtn2 = Chain I ... TxtBtn11 = Chain X.
+            local target=panel:FindFirstChild(buttonName)
+            if not target then
+                local folder=panel:FindFirstChild("Folder")
+                target=(folder and folder:FindFirstChild(buttonName))
+                    or panel:FindFirstChild(buttonName, true)
+            end
+            if not target or not target:IsA("GuiButton") then
+                say("BT button not found at ScreenGui.BTWeightFrame."..buttonName)
+                return false
+            end
+            if not panel.Visible or not target.Visible then
+                say("BT menu/button is hidden: "..buttonName.." (panel="..tostring(panel.Visible)..", button="..tostring(target.Visible)..")")
+                return false
+            end
+            -- GuiButton exposes an Activated event, not an Activate() method.
+            -- Do not reject a visible button solely because its Active property is false;
+            -- some game UI layouts leave this property false while their click handler remains connected.
+            local fire=rawget(_G,"firesignal")
+            if type(fire)~="function" and type(getgenv)=="function" then
+                local okEnv,env=pcall(getgenv)
+                if okEnv and type(env)=="table" and type(env.firesignal)=="function" then fire=env.firesignal end
+            end
+            if type(fire)~="function" then
+                say("BT button signal unavailable: firesignal not provided by executor")
+                return false
+            end
+            local sent=false
+            local okClick=pcall(function() fire(target.MouseButton1Click) end)
+            if okClick then sent=true end
+            local okActivated=pcall(function() fire(target.Activated) end)
+            if okActivated then sent=true end
+            say((sent and "BT button signal sent: " or "BT button signal failed: ")..buttonName.." | requested chain="..tostring(tier))
+            return sent
+        end
+
+        -- Other training menus retain their existing request protocol.
         local ok,err=pcall(remote,{command,tier})
         if not ok then say("Training request error: "..tostring(err)) end
         return ok
@@ -1724,8 +1793,28 @@ local function buildProgress()
     -- The stock client updates zone 1 NumRaw to the confirmed AreaStartBT.
     -- Read that replicated display as secondary evidence, never infer a tier
     -- from the existence of a model alone.
-    local function chainThresholdMatches(expected)
+    local function chainThresholdMatches(expected,tier)
         if type(expected)~="number" or expected<=0 then return false end
+        local supplied=tier and trainingDisplay.bt[tier+1]
+        if supplied and #supplied==8 then
+            local map=workspace:FindFirstChild("Map")
+            local warnFolder=map and map:FindFirstChild("Training_WarnBbGuis")
+            local body=warnFolder and warnFolder:FindFirstChild("BodyToughness")
+            if not body then return false end
+            local values={}
+            for _,zone in ipairs(body:GetChildren()) do
+                local bb=zone:FindFirstChild("WarnBBGui")
+                local label=bb and bb:FindFirstChild("TextLabel")
+                local value=label and label:GetAttribute("NumRaw")
+                if type(value)=="number" and value>0 then table.insert(values,value) end
+            end
+            if #values~=8 then return false end
+            table.sort(values)
+            for i,value in ipairs(values) do
+                if not sameAmount(value,supplied[i]) then return false end
+            end
+            return true
+        end
         local map=workspace:FindFirstChild("Map")
         local warnFolder=map and map:FindFirstChild("Training_WarnBbGuis")
         local body=warnFolder and warnFolder:FindFirstChild("BodyToughness")
@@ -1761,7 +1850,7 @@ local function buildProgress()
             if not ok then equip.pending=nil; equip.failed=0 end
             return false,"Requested Chains removal"
         end
-        if model and equip.confirmed~=tier and chainThresholdMatches(expected) then
+        if model and equip.confirmed~=tier and chainThresholdMatches(expected,tier) then
             equip.confirmed=tier; equip.confirmedAt=now; equip.pending=nil; equip.failed=nil
             say("BT Chains "..tier.." matched game zone requirements")
         end
@@ -1841,7 +1930,7 @@ local function buildProgress()
         if isBTMode() then
             local has=watch.tool(ch,"BTWeight")
             local model=ch:FindFirstChild("SPTS_BT_Weight")~=nil
-            local matches=btTier and btTier>0 and chainThresholdMatches(expected)
+            local matches=btTier and btTier>0 and chainThresholdMatches(expected,btTier)
             local ready=btTier==0 and not model or btTier and btTier>0 and has and model and (equip.confirmed==btTier or matches)
             local blocked=btTier~=nil and ((btTier>0 and not has and toolBatch.attempted.BTWeight) or equip.failed==btTier)
             parts[#parts+1]="Chains "..tostring(btTier or "?")..": "..(ready and "OK" or btTier and btTier>0 and not has and "Tool missing" or "unconfirmed")
@@ -2039,13 +2128,19 @@ local function buildProgress()
         -- Evaluate both equipment states independently. An unavailable or rejected
         -- FS weight must not block BT progression and zone recovery.
         prepareTools(ch,tier>0,mode=="BT+FS" and fsTier~=nil and fsTier>0,now)
+        say("Auto Train BT plan: Chain "..tostring(tier).." | zone="..tostring(chosen and chosen.zone or "none").." | BT="..tostring(bt and bt.display or "unavailable"))
         local chainOK,chainMessage=ensureChains(tier,chosen and chosen.expected,ch,now)
         local fsOK,fsMessage=true,""
         if mode=="BT+FS" then
             if fsTier~=nil then fsOK,fsMessage=ensureDumbbell(fsTier,ch,now)
             else fsOK=false; fsMessage="Waiting for eligible FS weight" end
         end
-        if not chainOK then
+        -- Zone travel is independent from equipment acknowledgement. The old flow
+        -- returned here while waiting for the Chains response, so Auto Train never
+        -- reached the teleport block when the game did not expose a matching ack.
+        -- Continue to travel first; once at the target zone, wait for equip confirmation
+        -- before reporting training as ready.
+        if not chainOK and detected==best.id then
             note((chainMessage or "Waiting for Chains")..(mode=="BT+FS" and (" | "..(fsMessage or "FS ready")) or "")); return
         end
         if returnEnabled then
@@ -2063,6 +2158,9 @@ local function buildProgress()
             return
         end
         failedId=nil
+        if not chainOK then
+            note((chainMessage or "Waiting for Chains")..(mode=="BT+FS" and (" | "..(fsMessage or "FS ready")) or "")); return
+        end
         combinedReady=mode=="BT+FS" and tier==0 and fsTier==0 and not combinedError and not ch:FindFirstChild("SPTS_Dumbell_Weight")
         if mode=="BT+FS" and fsTier and fsTier>0 then
             note("BT zone ready | "..(fsMessage or "FS ready"),fsOK)
@@ -3302,29 +3400,29 @@ end
 local guideRows={}
 local btGuide=section(guide,"BT zone requirements")
 do
-    local labels={"Zone","No chain","Chain I","Chain II","Chain III","Chain IV"}
+    local labels={"Zone","No chain","Chain I","Chain II","Chain III","Chain IV","Chain V","Chain VI","Chain VII","Chain VIII","Chain IX","Chain X"}
     local function tableRow(values,header)
         local r=create("Frame",btGuide,{BackgroundColor3=header and C.border or C.card,BorderSizePixel=0,Size=UDim2.new(1,0,0,28)}); corner(r,4)
         for j,v in ipairs(values) do
-            local start=j==1 and 0 or .10+(j-2)*.18
-            text(r,v,11,{Position=UDim2.new(start,4,0,0),Size=UDim2.new(j==1 and .10 or .18,-8,1,0),TextXAlignment=j==1 and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,TextColor3=header and C.dim or C.text,TextTruncate=Enum.TextTruncate.AtEnd})
+            local start=j==1 and 0 or .10+(j-2)*.081
+            text(r,v,11,{Position=UDim2.new(start,4,0,0),Size=UDim2.new(j==1 and .10 or .081,-8,1,0),TextXAlignment=j==1 and Enum.TextXAlignment.Left or Enum.TextXAlignment.Center,TextColor3=header and C.dim or C.text,TextTruncate=Enum.TextTruncate.AtEnd})
         end
     end
     tableRow(labels,true)
     for i=1,8 do local vals={tostring(i)}; for _,col in ipairs(trainingDisplay.bt) do vals[#vals+1]=statAPI.format(col[i]) end; tableRow(vals,false) end
-    text(btGuide,"No chain = base reference. Existing indefinite-training policy is 4x; Chain I–IV = supplied thresholds.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,33)})
+    text(btGuide,"No chain = base reference. Existing indefinite-training policy is 4x; Chain I–X = supplied thresholds.",11,{TextWrapped=true,TextColor3=C.dim,Size=UDim2.new(1,0,0,33)})
 end
 for _,k in ipairs({"FS","PP"}) do
     local sec=section(guide,k.." zones"); guideRows[k]={}
-    local count=({FS=5,BT=8,PP=10})[k]
+    local count=({FS=5,BT=8,PP=16})[k]
     for i=1,count do guideRows[k][i]=pairLabel(sec,"Zone "..i) end
 end
-local guideFallback={FS=trainingDisplay.fsZones,PP={1e6,1e9,1e12,1e15,1e17,1e19,1e21,2.5e23,6e25,1.5e28}}
+local guideFallback={FS=trainingDisplay.fsZones,PP={1e6,1e9,1e12,1e15,1e17,1e19,1e21,2.5e23,6e25,1.5e28,94e27,63e30,35e33,19e36,7.2e39,4.7e42}}
 text(guide,"(ref) = supplied base-zone reference, not a verified survival requirement.",11,{TextColor3=C.dim,Size=UDim2.fromOffset(PAGE_MIN_WIDTH,26),TextWrapped=true})
 local weightSec=section(guide,"FS weights")
 local fsRows={}; local fallbackReq={3e14,3e16,3e18,3e20,3e22,3e24,3e26}
 for i=1,7 do fsRows[i]=pairLabel(weightSec,"Weight "..i) end
-text(weightSec,"FS requirements are from client configuration when loaded, otherwise supplied reference. Chains unchanged.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
+text(weightSec,"FS requirements are from client configuration when loaded, otherwise supplied reference. Chains I–X supported.",11,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,34)})
 -- Pure recommendation logic: no character movement, equipment changes or remote calls.
 local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
     local function tbl(x) return type(x)=="table" and x or {} end
@@ -3372,8 +3470,8 @@ local function planTraining(d,c,chainChoice,fsChoice,hasBTTool)
                         if num(a.Damage) then threshold=math.max(threshold,a.Damage*2) end
                         score=a.Give
                     else
-                        if not hasBTTool or tier>4 or not num(w.AreaStartBT) or w.AreaStartBT<=0 or not num(w.GiveMulti) then return end
-                        if w.Req~=nil and not meets(w.Req,true) then return end
+                        if not hasBTTool or tier>10 or not num(w.AreaStartBT) or w.AreaStartBT<=0 or not num(w.GiveMulti) then return end
+                        if w.Req~=nil and not meets(w.Req,true,true) then return end
                         local ref=trainingDisplay.bt[tier+1] and trainingDisplay.bt[tier+1][i]
                         threshold=num(ref) and ref or w.AreaStartBT*2.65^(i-1)
                         score=w.GiveMulti*2^(i-1)
@@ -3423,7 +3521,7 @@ local chainButton,fsButton
 local function tierText(v) return v==nil and "Auto" or (v==0 and "None" or tostring(v)) end
 local function chainText() return "Chains: "..tierText(chainChoice)..(trainingDisplay.chainAdvance and chainChoice and chainChoice>0 and " (starting tier)" or "") end
 local function cycle(v,n) if v==nil then return 0 elseif v<n then return v+1 else return nil end end
-local function maxTier(key) return key=="BT_Weight" and 4 or 7 end
+local function maxTier(key) return key=="BT_Weight" and 10 or 7 end
 function trainingDisplay.selectChain(tier)
     chainChoice=tier
     chainButton.Text=chainText()
@@ -3448,7 +3546,7 @@ fsButton=button(plannerPanel,"FS weight: Auto",function()
 end)
 local planBT=text(plannerPanel,"BT plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,38)})
 local planFS=text(plannerPanel,"FS plan: loading",13,{TextWrapped=true,Size=UDim2.new(1,0,0,52)})
-local planNote=text(plannerPanel,"Auto Upgrade Chains: I → II above 60Qa, II → III above 150Qi, III → IV above 399.9Sx (one display step). Selected tier is the starting tier; None stays fixed. BT travel waits for Chains confirmation.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
+local planNote=text(plannerPanel,"Auto Upgrade Chains: progresses through Chains I–X when the next tier is eligible. Selected tier is the starting tier; None stays fixed. BT travel waits for Chains confirmation.",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,50)})
 local planDiagnostics=text(plannerPanel,"Training data: loading",12,{TextColor3=C.dim,TextWrapped=true,Size=UDim2.new(1,0,0,68)})
 -- GUI readings may be rounded. A stat-based plan does not prove server eligibility.
 local function attachPlanReadings(plan,d,readings)
@@ -3498,7 +3596,11 @@ local function currentPlan(d)
     for key,field in pairs({FSTxt="FistStrength",BTTxt="BodyToughness"}) do
         local v=readings[key]
         if v and type(v.number)=="number" and statAPI.finite(v.number)~=nil and v.number>=0 then
-            if type(resolved[field])~="number" or v.source=="PrivateStats" then resolved[field]=v.number end
+            -- Prefer authoritative PrivateStats; otherwise use a larger live GUI
+            -- reading when the cached client data is stale (BT/FS normally increase).
+            if type(resolved[field])~="number" or v.source=="PrivateStats" or v.number>resolved[field] then
+                resolved[field]=v.number
+            end
         end
     end
     -- A replicated quest value may not exist in this game version. Only accept the
@@ -4199,7 +4301,7 @@ do
     end
     local oldSync=trainingDisplay.sync
     trainingDisplay.sync=function() oldSync(); sync() end
-    bt=button(r,"",function() trainingDisplay.selectChain((trainingDisplay.chain+1)%5) end,{Size=sz})
+    bt=button(r,"",function() trainingDisplay.selectChain((trainingDisplay.chain+1)%11) end,{Size=sz})
     fs=button(r,"",function() trainingDisplay.selectWeight((trainingDisplay.weight+1)%8) end,{Size=sz})
     sync(); text(sec,"BT selection is shared with Auto Train. Reference thresholds do not confirm equipped weight or server eligibility.",11,{TextWrapped=true,Size=UDim2.new(1,0,0,32),TextColor3=C.dim})
 end
